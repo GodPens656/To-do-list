@@ -141,6 +141,14 @@ class WebSessionStore:
         if changed:
             self._persist(self.DATA_KEY)
 
+    def save_section(self, key, value):
+        with self._lock:
+            if self._data[key] == value:
+                return
+            self._data[key] = value
+            self._section_revisions[key] += 1
+        self._persist(self.DATA_KEY)
+
     def replace_from_cloud(self, data):
         """Атомарно заменяет активные дела скачанными из аккаунта.
 

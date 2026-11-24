@@ -48,6 +48,44 @@ class AchievementStorageTests(unittest.TestCase):
         self.assertEqual(self.back.get_achievements()["points"], 20)
         self.assertEqual(self.back.get_achievements()["current_streak"], 1)
 
+    def test_loading_card_streak_unlocks_milestones_and_survives_undo_and_archive_transfer(self):
+        unlocked_at = []
+        self.back.on_achievements_change = lambda before, after: unlocked_at.append(after["best_card_streak"])
+        for streak in range(1, 1000):
+            self.back.record_loading_game_catch(streak)
+        self.assertEqual(unlocked_at, [100, 200, 500])
+        task_id = self.back.saveB("Дело")
+        self.back.record_loading_game_catch(1000)
+        self.assertEqual(unlocked_at, [100, 200, 500, 1000])
+        self.assertFalse(self.back.record_loading_game_catch(1))
+        self.assertEqual(unlocked_at, [100, 200, 500, 1000])
+        self.assertTrue(self.back.undo_last_action())
+        self.assertIsNone(self.back.get_task(task_id))
+        self.complete()
+        archive = self.back.export_data_archive()
+        other = Backend(web_store=WebSessionStore(self.page), cloud=Mock())
+        other.import_data_archive(archive)
+        progress = other.get_achievements()
+        self.assertEqual(progress["best_card_streak"], 1000)
+        self.assertEqual(progress["points"], 10)
+        self.assertEqual([award["target"] for award in progress["awards"]
+                          if award["kind"] == "cards" and award["unlocked"]], [100, 200, 500, 1000])
+        self.assertTrue(all("подряд" in award["description"] for award in progress["awards"]
+                            if award["kind"] == "cards"))
+        other.reset_achievements()
+        self.assertEqual(other.get_achievements()["best_card_streak"], 0)
+
+    def test_old_total_and_separate_short_runs_do_not_unlock_card_achievements(self):
+        self.store.save_section("achievements", [{"caught_cards": 1000}])
+        self.assertEqual(self.back.get_achievements()["best_card_streak"], 0)
+        for _ in range(2):
+            for streak in range(1, 61):
+                self.back.record_loading_game_catch(streak)
+        progress = self.back.get_achievements()
+        self.assertEqual(progress["best_card_streak"], 60)
+        self.assertFalse(any(award["unlocked"] for award in progress["awards"]
+                             if award["kind"] == "cards"))
+
     def test_daily_streak_grace_period_gap_restart_and_earned_awards(self):
         for offset in range(7):
             self.complete(day=self.today - timedelta(days=6 - offset))
@@ -197,19 +235,22 @@ class AchievementStorageTests(unittest.TestCase):
             back.page = self.page
             back.data_dir = data_dir
             back.redact_statusB("keep", True)
+            back.record_loading_game_catch(1)
             raw = (data_dir / "achievements.json").read_bytes()
             self.assertTrue(is_encrypted(raw))
             self.assertEqual(json.loads(read_text(data_dir / "achievements.json")),
-                             [{"task_id": "keep", "date": "2026-10-30"}])
+                             [{"task_id": "keep", "date": "2026-10-30"}, {"best_card_streak": 1}])
             restored = Backend.__new__(Backend)
             restored.web = False
             restored.data_dir = data_dir
             self.assertEqual(restored.get_achievements()["points"], 10)
             self.assertEqual(restored.get_achievements()["current_streak"], 1)
+            self.assertEqual(restored.get_achievements()["best_card_streak"], 1)
             self.assertFalse(ensure_split_storage(data_dir, legacy))
 
     def test_browser_preferences_round_trip_keeps_history(self):
         self.complete()
+        self.back.record_loading_game_catch(1)
         preferences = {}
         self.page.shared_preferences = SimpleNamespace(
             set=lambda key, value: preferences.__setitem__(key, value),

@@ -1,6 +1,7 @@
 import asyncio
 import unittest
 from datetime import date
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import flet as ft
@@ -119,9 +120,18 @@ class ScheduleTests(unittest.TestCase):
                 button = next(button for button in front.settings_cont.content.controls
                               if getattr(button, "content", None) is not None
                               and hasattr(button.content, "controls")
-                              and any(getattr(child, "value", "").strip() == "Расписание"
+                              and any(getattr(child, "value", "").strip() == "Расписания"
                                       for child in button.content.controls))
                 button.on_click(None)
+                picker_screen = front.screen_stack[-1]
+                from test_glass import walk_controls
+                month_button = next(
+                    control for control in walk_controls(picker_screen)
+                    if isinstance(control, ft.Button) and isinstance(control.content, ft.Row)
+                    and any(getattr(child, "value", "").strip() == "Расписание на месяц"
+                            for child in control.content.controls)
+                )
+                month_button.on_click(None)
                 schedule = front.task_schedule
                 self.assertTrue(schedule.empty.visible)
                 self.assertEqual(len(schedule.grid.controls[0].controls), 7)
@@ -132,7 +142,24 @@ class ScheduleTests(unittest.TestCase):
                 self.assertEqual(schedule.month, date(2027, 1, 1))
                 schedule.previous.on_click(None)
                 self.assertEqual(schedule.month, date(2026, 12, 1))
-                schedule.today_button.on_click(None)
+                with patch.object(schedule.table, "scroll_to", new_callable=AsyncMock) as scroll_to:
+                    for expected_month in (date(2026, 12, 1), TODAY.replace(day=1)):
+                        self.assertEqual(schedule.month, expected_month)
+                        schedule.today_button.on_click(None)
+                        self.assertEqual(schedule.month, TODAY.replace(day=1))
+                        today_cell = next(cell for row in schedule.grid.controls[1:]
+                                          for cell in row.controls if cell.data == TODAY)
+                        scroll_to.assert_not_called()
+                        if phone:
+                            self.assertEqual(schedule.selected_day, TODAY)
+                            self.assertIn("Выбрано", today_cell.tooltip)
+                            self.assertIsNone(today_cell.on_size_change)
+                        else:
+                            asyncio.run(today_cell.on_size_change(SimpleNamespace(control=today_cell)))
+                            scroll_to.assert_awaited_once_with(scroll_key=today_cell.key, duration=250)
+                            self.assertIsInstance(today_cell.key, ft.ScrollKey)
+                            self.assertIsNone(today_cell.on_size_change)
+                        scroll_to.reset_mock()
                 front.back.saveB("Новый срок", deadline="30-10-2026", info_type="deadline")
                 schedule.refresh()
                 self.assertFalse(schedule.empty.visible)
@@ -140,11 +167,46 @@ class ScheduleTests(unittest.TestCase):
                 schedule.group_filter.on_select(None)
                 self.assertEqual(schedule.entries, {})
                 schedule.back.on_click(None)
+                self.assertIs(front.screen_stack[-1], picker_screen)
+                front.close_page()
                 self.assertIs(front.screen_stack[-1], settings_screen)
                 button.on_click(None)
+                front.open_month_schedule()
                 self.assertEqual(front.task_schedule.entries[date(2026, 10, 30)][0].name, "Новый срок")
                 front.task_schedule.show_entry(front.task_schedule.entries[date(2026, 10, 30)][0])
                 front.page.show_dialog.assert_called_once()
+
+    def test_mobile_day_selection_and_view_switch_keep_date_filter_and_back_target(self):
+        front = make_front(phone=True)
+        work = front.back.create_group("Работа")
+        day = date(2026, 10, 30)
+        period = dict(info_type="execution_period", execution_start=f"{day}T10:00",
+                      execution_end=f"{day}T11:00")
+        front.back.saveB("Встреча", work, **period)
+        front.back.saveB("Личный срок", deadline="30-10-2026", info_type="deadline")
+        front.show_groups()
+        front.open_month_schedule(day=TODAY, group_id=work, back_tooltip="Назад к делам")
+        month = front.task_schedule
+        self.assertIn(month.grid, month.content.content.controls)
+        self.assertNotIn(month.table, month.content.content.controls)
+        day_button = next(cell for row in month.grid.controls[1:] for cell in row.controls if cell.data == day)
+        self.assertIn("Событий: 1", day_button.tooltip)
+        day_button.on_click(None)
+        self.assertEqual(month.selected_day, day)
+        self.assertEqual([card.data.name for card in month.day_listing.controls if card.data], ["Встреча"])
+
+        month.mode_switch.selected = ["day"]
+        month.mode_switch.on_change(SimpleNamespace(control=month.mode_switch))
+        daily = front.daily_schedule
+        self.assertEqual(daily.day, day)
+        self.assertEqual(daily.group_filter.value, work)
+        self.assertEqual(len(front.screen_stack), 2)
+        daily.mode_switch.selected = ["month"]
+        daily.mode_switch.on_change(SimpleNamespace(control=daily.mode_switch))
+        self.assertEqual(front.task_schedule.selected_day, day)
+        self.assertEqual(front.task_schedule.group_filter.value, work)
+        front.task_schedule.back.on_click(None)
+        self.assertEqual(front.screen_stack, [front.main_cont])
 
     def test_native_calendar_uses_a_view_and_returns_to_settings(self):
         async def navigate(phone):
@@ -155,8 +217,12 @@ class ScheduleTests(unittest.TestCase):
             front.open_settings()
             settings = front.page.views[-1]
             front.open_schedule()
+            picker = front.page.views[-1]
+            front.open_month_schedule()
             self.assertTrue(front.page.views[-1].route.startswith("/schedule-"))
             front.task_schedule.back.on_click(None)
+            self.assertIs(front.page.views[-1], picker)
+            front.close_page()
             self.assertIs(front.page.views[-1], settings)
             await asyncio.sleep(0)
 

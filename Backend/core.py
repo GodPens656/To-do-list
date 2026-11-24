@@ -6,11 +6,17 @@ from textwrap import fill
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .cloud import Cloud
-from .storage import load_all_sections, save_all_sections, empty_data, ensure_split_storage, STORAGE_LOCK
+from .storage import (
+    load_all_sections, load_section, save_all_sections, save_section, empty_data,
+    ensure_split_storage, STORAGE_LOCK,
+)
 from .json_migration import migrate_legacy_storage
 from .validation import MAX_GROUP_NAME_LENGTH, should_collapse_task, text_length_error
 from .attachments import validate_account_quota
-from .achievements import achievement_summary, completion_history, update_completion_history
+from .achievements import (
+    CARD_MILESTONES, achievement_summary, best_card_streak, completion_history,
+    set_best_card_streak, update_completion_history,
+)
 from .data_archive import create_data_archive, read_data_archive
 from .storage import replace_all_sections
 from .ordering import OrderingMixin
@@ -104,13 +110,17 @@ class Backend(OrderingMixin):
         return load_all_sections(self.data_dir, copy_data=copy_data)
 
     @timed
-    def _save(self, data, *, undoable=True):
+    def _save(self, data, *, undoable=True, reset_game=False):
         """Сохраняет секции. На ПК/Android — перезаписывая только реально
         изменившиеся файлы. На сайте — в браузере посетителя (в фоне)."""
         # Облачный воркер не должен прочитать половину нового снимка или
         # сменить файлы между проверкой previous и сохранением секций.
         with (self.store.data_lock() if self.web else STORAGE_LOCK):
             previous = self._load(copy_data=False)
+            if not reset_game:
+                streak = best_card_streak(previous)
+                if best_card_streak(data) != streak:
+                    set_best_card_streak(data, streak)
             if previous == data:
                 return
             if undoable:
@@ -185,8 +195,17 @@ class Backend(OrderingMixin):
 
     def can_undo(self):
         state = getattr(self, '_undo_state', None)
+        if state is None:
+            return False
+        current = self._load(copy_data=False)
+        after = state[1]
+        # The game does not change the task action that can be undone.
+        streak = best_card_streak(current)
+        if best_card_streak(after) != streak:
+            after = after.copy()
+            set_best_card_streak(after, streak)
         # Never overwrite newer data received from the cloud or another client.
-        return state is not None and self._load(copy_data=False) == state[1]
+        return current == after
 
     def undo_last_action(self):
         if not self.can_undo():
@@ -204,6 +223,30 @@ class Backend(OrderingMixin):
             self._load(copy_data=False), local_today(self.web, getattr(self, "page", None)),
         )
 
+    def record_loading_game_catch(self, streak):
+        """Save a new record for one uninterrupted game streak."""
+        with (self.store.data_lock() if self.web else STORAGE_LOCK):
+            if self.web:
+                records, _ = self.store.section_snapshot("achievements")
+            else:
+                records = load_section(self.data_dir, "achievements")
+            current = {"achievements": records}
+            best = best_card_streak(current)
+            if streak <= best:
+                return False
+            set_best_card_streak(current, streak)
+            milestone = any(best < target <= streak for target, _ in CARD_MILESTONES)
+            if milestone:
+                previous = self._load(copy_data=False)
+            if self.web:
+                self.store.save_section("achievements", current["achievements"])
+            else:
+                save_section(self.data_dir, "achievements", current["achievements"])
+
+        if milestone:
+            self._notify_achievements_change(previous, previous | current)
+        return True
+
     def reset_achievements(self):
         """Clear progress without importing existing completed tasks again."""
         with (self.store.data_lock() if self.web else STORAGE_LOCK):
@@ -213,11 +256,14 @@ class Backend(OrderingMixin):
                 for task in data["tasks"]
                 if task.get("status") and isinstance(task.get("id"), str)
             ]
-            self._save(data, undoable=False)
+            self._save(data, undoable=False, reset_game=True)
 
     def _notify_achievements_change(self, previous, current):
         callback = getattr(self, "on_achievements_change", None)
-        if callback is None or completion_history(previous) == completion_history(current):
+        if callback is None:
+            return
+        if (best_card_streak(previous) == best_card_streak(current)
+                and completion_history(previous) == completion_history(current)):
             return
         today = local_today(self.web, getattr(self, "page", None))
         callback(achievement_summary(previous, today), achievement_summary(current, today))
@@ -234,7 +280,8 @@ class Backend(OrderingMixin):
 
     def saveB(self, name, group_id='default', is_repeat=False, created_date=None,
               deadline=None, priority='Неважно', info_type='created_date', attachments=None,
-              collapse=False, reminder=False):
+              collapse=False, reminder=False, execution_start=None, execution_end=None,
+              schedule_origin=None):
         """Сохраняет дело. is_repeat=True помечает дело как автоматически
         добавленное из ежедневного (повторяющегося) правила — это позволяет
         фронтенду отрисовывать такие дела отдельным блоком, отделённым
@@ -256,10 +303,14 @@ class Backend(OrderingMixin):
             "deadline": deadline or "",
             "priority": priority or "Неважно",
             "info_type": info_type or "created_date",
+            "execution_start": execution_start or "",
+            "execution_end": execution_end or "",
             "attachments": deepcopy(attachments or []),
             "collapse": collapse,
             "reminder": bool(reminder),
         })
+        if schedule_origin:
+            data["tasks"][-1]["schedule_origin"] = dict(schedule_origin)
         self._save(data, undoable=not is_repeat)
         return data["tasks"][-1]["id"]
 

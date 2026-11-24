@@ -5,6 +5,7 @@ from .controls import LazyListView
 from .attachments import attachment_controls, file_picker
 from Backend.data_archive import MAX_ARCHIVE_BYTES, read_data_archive
 from Backend.schedule import normalize_weekdays
+from Backend.execution_period import describe_execution_period
 from flet_color_pickers import ColorLabelType, ColorPicker, PaletteType
 from datetime import datetime
 from pathlib import Path
@@ -160,11 +161,19 @@ class Utils2:
             ft.Icons.STICKY_NOTE_2_ROUNDED, 'Примечания'
         )
         btn_schedule = self.libs.create_style_category_button(
-            ft.Icons.CALENDAR_MONTH_ROUNDED, 'Расписание'
+            ft.Icons.CALENDAR_MONTH_ROUNDED, 'Расписания'
         )
         btn_achievements = self.libs.create_style_category_button(
             ft.Icons.EMOJI_EVENTS_ROUNDED, 'Достижения'
         )
+        btn_loading_game = self.libs.create_style_category_button(
+            ft.Icons.SPORTS_ESPORTS_ROUNDED, 'Игра при загрузке'
+        )
+        refresh_actions = []
+        if self.phone:
+            refresh = self.libs.create_style_button('Обновить дела', ft.Icons.REFRESH_ROUNDED)
+            refresh.on_click = command_for_update_tasks
+            refresh_actions.append(refresh)
 
         """Главный контейнер настроек - только кнопки"""
         self.settings_cont = self.libs.create_style_cont(
@@ -178,10 +187,12 @@ class Utils2:
                     btn_notifications,
                     primechanya_btn,
                     btn_achievements,
+                    btn_loading_game,
                     btn_nazad,
                     ft.Text(
                         f"Версия: {self.back.version}\n\n ", size=self.libs.text_size(10), color=self.TxtColor
                     ),
+                    *refresh_actions,
                 ],
                 framed=True,
         )
@@ -190,6 +201,7 @@ class Utils2:
         # controls, this reads current settings on every visit.
         dialogs = {
             'achievements': {'button': btn_achievements},
+            'loading_game': {'button': btn_loading_game},
             'schedule': {'button': btn_schedule},
             'security': {'button': btn_security},
             'special': {
@@ -436,6 +448,23 @@ class Utils2:
             self.libs.create_style_header(title),
             content,
             back,
+        )
+
+    def build_dialog_schedules(self, cmd_today, cmd_month):
+        header = self.libs.create_style_header(
+            'Расписания', back_tooltip='Назад к настройкам',
+        )
+        today = self.libs.create_style_category_button(
+            ft.Icons.TODAY_ROUNDED, 'Расписание на сегодня',
+        )
+        month = self.libs.create_style_category_button(
+            ft.Icons.CALENDAR_MONTH_ROUNDED, 'Расписание на месяц',
+        )
+        today.on_click = lambda _: cmd_today()
+        month.on_click = lambda _: cmd_month()
+        return (
+            header, self.libs.create_style_cont([today, month], framed=True),
+            header._nd_dialog_back,
         )
 
     def build_dialog_special_tasks(
@@ -752,6 +781,7 @@ class Utils2:
                 else f"Дедлайн: {metadata.get('deadline', '')}"
             ) if metadata.get("info_type") == "deadline" else
             f"Важность: {metadata.get('priority', 'Неважно')}" if metadata.get("info_type") == "priority" else
+            describe_execution_period(metadata) if metadata.get("info_type") == "execution_period" else
             f"Создано: {metadata.get('created_date', '')}"
         )
         disabled = bool(metadata.get("disabled", False))
@@ -859,6 +889,7 @@ class Utils2:
                 else f"Дедлайн: {metadata.get('deadline', '')}"
             ) if metadata.get("info_type") == "deadline" else
             f"Важность: {metadata.get('priority', 'Неважно')}" if metadata.get("info_type") == "priority" else
+            describe_execution_period(metadata) if metadata.get("info_type") == "execution_period" else
             f"Создано: {metadata.get('created_date', '')}"
         )
         display_task_name = self.back.auto_add_new_string(task_name)

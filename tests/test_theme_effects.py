@@ -41,7 +41,11 @@ class ThemeEffectTests(unittest.TestCase):
                         card = next(c for c in front.tasks_cont.content.controls
                                     if isinstance(c.data, str))
                         self.assertIsNone(card.bgcolor)
-                        self.assertEqual(card.gradient, glass_gradient(front.theme, mobile=phone))
+                        if not dark and effect == "liquid_glass_half":
+                            opacities = [float(color.rsplit(",", 1)[1]) for color in card.gradient.colors]
+                            self.assertGreaterEqual(min(opacities), 0.75)
+                        else:
+                            self.assertEqual(card.gradient, glass_gradient(front.theme, mobile=phone))
                         self.assertIsNotNone(card.border)
                         if phone:
                             self.assertNotEqual(front.btns_cont.gradient, card.gradient)
@@ -51,7 +55,8 @@ class ThemeEffectTests(unittest.TestCase):
                             self.assertIsNotNone(front.btns_cont.shadow)
                             self.assertIsNotNone(front.btns_cont.foreground_decoration)
                         else:
-                            for attribute in ("bgcolor", "gradient", "border", "blur", "shadow", "foreground_decoration"):
+                            self.assertEqual(front.btns_cont.gradient, glass_gradient(front.theme))
+                            for attribute in ("bgcolor", "border", "blur", "shadow", "foreground_decoration"):
                                 self.assertEqual(getattr(front.btns_cont, attribute), getattr(card, attribute))
                         front.show_groups()
                         self.assertEqual(len(front.back.read_tasks()), 1)

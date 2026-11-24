@@ -42,9 +42,21 @@ def glass_border(theme):
     return ft.Border.all(1, _palette(theme)["GlassEdgeColor"])
 
 
-def glass_gradient(theme, *, mobile=False, toolbar=False):
+def glass_gradient(theme, *, mobile=False, toolbar=False, task_card=False):
     dark = str(theme).endswith("dark")
     colors = _palette(theme)
+    if task_card and not dark and is_toolbar_glass(theme):
+        surface = colors["ContBgColor"]
+        return ft.LinearGradient(
+            begin=ft.Alignment.TOP_LEFT,
+            end=ft.Alignment.BOTTOM_RIGHT,
+            colors=[
+                ft.Colors.with_opacity(0.90, "#FFFFFF"),
+                ft.Colors.with_opacity(0.78, surface),
+                ft.Colors.with_opacity(0.86, mix_color(surface, colors["ProgressColor"], 0.10)),
+            ],
+            stops=[0, 0.42, 1],
+        )
     if mobile and toolbar and is_toolbar_glass(theme):
         # Narrow specular bands frame a clearer centre, like light refracting
         # through a curved lens. Keep this paint on the mobile capsule only.
@@ -91,8 +103,10 @@ def glass_surface(container, theme, *, radius=None, compact=False, tint=None,
     container.bgcolor = tint
     # A Flutter background gradient replaces the color shader. Keep semantic
     # tints as the background and paint the reflection in the foreground.
-    container.gradient = (None if tint is not None else
-                          glass_gradient(theme, mobile=mobile, toolbar=mobile_toolbar))
+    container.gradient = None if tint is not None else glass_gradient(
+        theme, mobile=mobile, toolbar=mobile_toolbar,
+        task_card=getattr(container, "_nd_glass_card", None) == "task",
+    )
     container.border_radius = radius if radius is not None else (container.border_radius or 16)
     container.border = glass_border(theme)
     # Only outer panels sample the backdrop. Cards, badges and buttons reuse
@@ -316,11 +330,12 @@ def apply_glass(control, theme, colors, *, mobile=False, recursive_hosts=True):
         "BgColor", "ContBgColor", "BtnColor", "LoadColor", "WarnBgColor",
     )}
 
-    def visit(item, in_backdrop, dialog_action=False):
+    def visit(item, in_backdrop, dialog_action=False, *, glass_enabled=glass):
         if not isinstance(item, ft.BaseControl) or id(item) in seen:
             return
         seen.add(id(item))
         style_widget(item, theme, colors)
+        glass_enabled = glass_enabled and not getattr(item, "_nd_glass_disabled", False)
         # A nested GlassHost may be updated independently by Flet later. Keep
         # its inherited material context so new children do not add filters.
         object.__setattr__(item, "_nd_glass_in_backdrop", in_backdrop)
@@ -328,7 +343,7 @@ def apply_glass(control, theme, colors, *, mobile=False, recursive_hosts=True):
         if dialog_action:
             object.__setattr__(item, "_nd_glass_dialog_action", True)
         signature = (theme, mobile, dialog_action)
-        if glass and getattr(item, "_nd_glass_styled", None) != signature:
+        if glass_enabled and getattr(item, "_nd_glass_styled", None) != signature:
             if isinstance(item, ft.Container):
                 if (getattr(item, "_nd_glass_material", False)
                         or getattr(item, "_nd_glass_toolbar", False)):
@@ -340,10 +355,7 @@ def apply_glass(control, theme, colors, *, mobile=False, recursive_hosts=True):
                         item.bgcolor = None
                     else:
                         warning = item.bgcolor == colors["WarnBgColor"]
-                        # Both effects share the toolbar's transparency. Half
-                        # glass paints the same surface without another filter.
-                        # Individual task cards keep lightweight material even
-                        # when their surrounding list has no background panel.
+                        # Keep cards filter-free even when there is no background panel.
                         tint = colors["WarnBgColor"] if warning else getattr(item, "_nd_glass_tint", None)
                         glass_surface(item, theme, tint=tint,
                                       mobile=mobile, backdrop=not lightweight and not in_backdrop
@@ -451,12 +463,12 @@ def apply_glass(control, theme, colors, *, mobile=False, recursive_hosts=True):
                 item.color = colors["GlassEdgeColor"]
             object.__setattr__(item, "_nd_glass_styled", signature)
 
-        if glass and not lightweight and isinstance(item, (ft.Button, ft.TextButton, ft.IconButton)):
+        if glass_enabled and not lightweight and isinstance(item, (ft.Button, ft.TextButton, ft.IconButton)):
             if (not getattr(item, "_nd_glass_toolbar_action", False)
                     and not (dialog_action and isinstance(item, (ft.Button, ft.TextButton)))):
                 _button_material(item, theme, colors, mobile=mobile)
 
-        if glass and not lightweight and isinstance(item, ft.Container) and item.blur is not None:
+        if glass_enabled and not lightweight and isinstance(item, ft.Container) and item.blur is not None:
             if in_backdrop:
                 # A panel can have been prepared before being attached to an
                 # already filtered parent. Avoid nested filters in that case.
@@ -470,9 +482,9 @@ def apply_glass(control, theme, colors, *, mobile=False, recursive_hosts=True):
             child_action = name == "actions" if isinstance(item, ft.AlertDialog) else dialog_action
             if isinstance(child, (list, tuple)):
                 for entry in child:
-                    visit(entry, in_backdrop, child_action)
+                    visit(entry, in_backdrop, child_action, glass_enabled=glass_enabled)
             elif isinstance(child, ft.BaseControl):
-                visit(child, in_backdrop, child_action)
+                visit(child, in_backdrop, child_action, glass_enabled=glass_enabled)
 
     visit(control, getattr(control, "_nd_glass_in_backdrop", False))
     return control

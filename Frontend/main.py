@@ -11,6 +11,7 @@ from .controls import LazyListView
 from Backend.core import local_today
 from .info import Utils3
 from .attachments import AttachmentEditor
+from .execution_period import ExecutionPeriodEditor
 from .loading import LoadingScreen
 
 
@@ -50,21 +51,6 @@ class MainWidgets(Utils3):
             visible=False,
         )
 
-        def open_new_task(e):
-            if self.back.get_group_type(self.current_group_id) == 'notes':
-                self.open_note_editor()
-                return
-            self.entry_task.value = ""
-            self.collapse_task.value = False
-            reminder.value = False
-            self.libs.update_text_counter(self.entry_task)
-            extra_info_dropdown.value = "created_date"
-            deadline_field.value = ""
-            priority_dropdown.value = "Неважно"
-            attachments.reset()
-            update_extra_controls()
-            self.open_page(cont_H, cont_AC, self.cancel, "new-task")
-
         self.button_add_task= self.libs.build_button_with_image(
             'plusS', 'Добавить новое дело', size=48, compact=False
         )
@@ -78,9 +64,15 @@ class MainWidgets(Utils3):
             'auth', 'Авторизация', size=48, compact=False
         )
 
-        self.upd_btn = self.libs.build_button_with_image(
-            'update', 'Обновить дела', size=48, compact=False
+        self.today_btn = self.libs.build_button_with_image(
+            'today', 'Расписание на сегодня', size=48, compact=False
         )
+        self.today_btn.on_click = lambda _: self.open_day_schedule(back_tooltip="Назад к делам")
+        if not self.phone:
+            self.upd_btn = self.libs.build_button_with_image(
+                'update', 'Обновить дела', size=48, compact=False
+            )
+            self.upd_btn.on_click = self.update_and_show_groups
         self.undo_btn = self.libs.build_button_with_image(
             'undo', 'Отменить последнее действие', size=48, compact=False
         )
@@ -124,7 +116,6 @@ class MainWidgets(Utils3):
 
         self.settings.on_click = self.open_settings
         self.auth_btn.on_click = self.open_auth_dialog
-        self.upd_btn.on_click = self.update_and_show_groups
 
         progress_width = float("inf") if self.libs.glass_mobile else None
         # Keep the indicator inside the capsule's curved lower corners.
@@ -240,10 +231,35 @@ class MainWidgets(Utils3):
             self.search_field.width = 220
 
         widgets = self.libs.widgets_for_ask_task(
-            "Введите название дела", "Добавить дело", "Новое дело"
+            "", "Добавить дело", "Новое дело", warning_text="Не добавляйте одинаковые дела",
         )
+        self.entry_task = widgets["entry_task"]
+        self.entry_task.autofocus = True
         self.collapse_task = self.libs.add_task_collapse_control(widgets)
+        update_task_text = self.entry_task.on_change
         reminder = self.libs.task_reminder_checkbox()
+        group = self.libs.create_task_dropdown(label="Группа дел", data="new-task-group")
+        duplicate = ft.Text(
+            "В этой группе уже есть дело с таким названием.",
+            color=self.libs.colors["WarnTextColor"], size=self.libs.text_size(13),
+            visible=False, data="new-task-duplicate",
+        )
+        task_names = set()
+
+        def normalized_name(value):
+            return " ".join((value or "").split()).casefold()
+
+        def check_duplicate(_=None):
+            name = normalized_name(self.entry_task.value)
+            duplicate.visible = bool(name) and (group.value, name) in task_names
+            self._update_control(duplicate)
+
+        def on_title_change(event):
+            update_task_text(event)
+            check_duplicate()
+
+        self.entry_task.on_change = on_title_change
+        group.on_select = check_duplicate
 
         extra_info_label = ft.Text(
             "Выберите дополнительную информацию о деле",
@@ -257,6 +273,7 @@ class MainWidgets(Utils3):
                 ft.dropdown.Option(key="created_date", text="Дата создания дела"),
                 ft.dropdown.Option(key="deadline", text="Дедлайн дела"),
                 ft.dropdown.Option(key="priority", text="Важность дела"),
+                ft.dropdown.Option(key="execution_period", text="Период выполнения"),
             ],
         )
         deadline_field = ft.TextField(
@@ -266,10 +283,6 @@ class MainWidgets(Utils3):
             read_only=True,
             visible=False,
         )
-        deadline_button = self.libs.create_style_button(
-            "Выбрать дату", ft.Icons.CALENDAR_MONTH
-        )
-        deadline_button.visible = False
         priority_dropdown = self.libs.create_task_dropdown(
             label="Важность дела",
             value="Неважно",
@@ -280,60 +293,165 @@ class MainWidgets(Utils3):
             visible=False,
         )
         priority_row = ft.Row([priority_dropdown], visible=False)
+        period = ExecutionPeriodEditor(self)
+        planning_day = None
 
-        def set_date_field(field):
-            def on_change(event):
-                picked = self._picker_event_date(event)
-                if picked:
-                    field.value = picked.strftime("%d-%m-%Y")
-                    self.page.update()
-            return on_change
+        def set_deadline(picked):
+            extra_info_dropdown.value = "deadline"
+            deadline_picker.value = picked
+            deadline_field.value = picked.strftime("%d-%m-%Y")
+            deadline_field.error = None
+            update_extra_controls()
+            self.page.update()
+
+        def pick_deadline(event):
+            picked = self._picker_event_date(event)
+            if picked:
+                set_deadline(picked)
 
         deadline_picker = ft.DatePicker(
             current_date=local_today(self.web, self.page),
-            on_change=set_date_field(deadline_field), locale=ft.Locale("ru", "RU"),
+            on_change=pick_deadline, locale=ft.Locale("ru", "RU"),
         )
-        if deadline_picker not in self.page.overlay:
-            self.page.overlay.append(deadline_picker)
-        deadline_button.on_click = lambda _: (
-            setattr(deadline_picker, "open", True), self.page.update()
-        )
+        self.page.overlay.append(deadline_picker)
 
-        def update_extra_controls(event=None):
-            selected = extra_info_dropdown.value
-            deadline_field.visible = selected == "deadline"
-            deadline_button.visible = selected == "deadline"
-            priority_dropdown.visible = selected == "priority"
-            priority_row.visible = priority_dropdown.visible
+        def open_deadline_picker(_):
+            deadline_picker.current_date = planning_day or local_today(self.web, self.page)
+            deadline_picker.open = True
             self.page.update()
 
-        extra_info_dropdown.on_select = update_extra_controls
+        def select_time(_):
+            if not period.date_field.value:
+                period.reset(deadline_picker.value or planning_day or local_today(self.web, self.page))
+            extra_info_dropdown.value = "execution_period"
+            extra_section.expanded = True
+            update_extra_controls()
+            self.page.update()
+
+        def clear_schedule(_):
+            extra_info_dropdown.value = "created_date"
+            deadline_field.value = ""
+            deadline_field.error = None
+            deadline_picker.value = None
+            period.reset()
+            extra_section.expanded = False
+            update_extra_controls()
+            self.page.update()
+
+        today_button = self.libs.create_style_button("Сегодня")
+        today_button.tooltip = "Дедлайн на сегодня"
+        today_button.on_click = lambda _: set_deadline(local_today(self.web, self.page))
+        date_button = self.libs.create_style_button("Дата")
+        date_button.tooltip = "Выбрать дедлайн"
+        date_button.on_click = open_deadline_picker
+        time_button = self.libs.create_style_button("Время")
+        time_button.tooltip = "Задать время выполнения"
+        time_button.on_click = select_time
+        for button in (today_button, date_button, time_button):
+            button.style.padding = ft.Padding.symmetric(horizontal=12, vertical=8)
+        clear_button = ft.IconButton(
+            ft.Icons.CLOSE_ROUNDED, tooltip="Убрать дату и время", on_click=clear_schedule,
+        )
+        quick_actions = ft.Row([today_button, date_button, time_button, clear_button],
+                               spacing=6, run_spacing=6, wrap=True)
+
+        def update_extra_controls():
+            selected = extra_info_dropdown.value
+            deadline_field.visible = selected == "deadline"
+            priority_dropdown.visible = selected == "priority"
+            priority_row.visible = priority_dropdown.visible
+            period.control.visible = selected == "execution_period"
+            clear_button.visible = selected in ("deadline", "execution_period")
+
+        def select_extra_info(_):
+            update_extra_controls()
+            self.page.update()
+
+        extra_info_dropdown.on_select = select_extra_info
         form_controls = widgets["Main Cont"].content.controls
+        first_option = form_controls.index(self.entry_task) + 1
+        form_controls[first_option:first_option] = [
+            duplicate, ft.Row([group]), quick_actions,
+        ]
         attachments = AttachmentEditor(self.libs, back=self.back)
-        form_controls[-1:-1] = self.libs.create_task_form_sections(
-            [reminder, extra_info_label, ft.Row([extra_info_dropdown]), deadline_field, deadline_button, priority_row],
+        sections = self.libs.create_task_form_sections(
+            [reminder, extra_info_label, ft.Row([extra_info_dropdown]), priority_row, period.control],
             attachments.control,
         )
+        form_controls[-1:-1] = [ft.Row([deadline_field], wrap=True), *sections]
+        extra_section = sections[0]
+        if not isinstance(extra_section, ft.ExpansionTile):
+            extra_section = extra_section.content
 
         self.create_task = widgets["btn_create_task"]
-        self.create_task.on_click = lambda e: self.add_task(
-            e, self.entry_task.value, False, True, False,
-            deadline=deadline_field.value if extra_info_dropdown.value == "deadline" else None,
-            priority=priority_dropdown.value if extra_info_dropdown.value == "priority" else "Неважно",
-            info_type=extra_info_dropdown.value,
-            attachments=attachments.values(),
-            collapse=self.collapse_task.value,
-            reminder=reminder.value,
-        )
+        refresh_parent = None
+
+        def create_task(e):
+            if extra_info_dropdown.value == "deadline" and not deadline_field.value:
+                deadline_field.error = "Выберите дату дедлайна"
+                self.page.update()
+                return False
+            period_values = period.values() if extra_info_dropdown.value == "execution_period" else {}
+            if period_values is None:
+                return False
+            return self.add_task(
+                e, self.entry_task.value, False, True, False,
+                group_id=group.value,
+                deadline=deadline_field.value if extra_info_dropdown.value == "deadline" else None,
+                priority=priority_dropdown.value if extra_info_dropdown.value == "priority" else "Неважно",
+                info_type=extra_info_dropdown.value,
+                attachments=attachments.values(),
+                collapse=self.collapse_task.value,
+                reminder=reminder.value,
+                refresh_parent=refresh_parent,
+                **period_values,
+            )
+        self.create_task.on_click = create_task
         self.cancel = widgets["cancel"]
         self.cancel.on_click = self.close_dlg
-        self.entry_task = widgets["entry_task"]
         self.entry_task.on_submit = self.create_task.on_click
         cont_AC = widgets.get("Main Cont")
         cont_H = widgets.get("Header")
 
         self.new_task_dialog = None  # страница создаётся при каждом переходе
 
+        def open_new_task(e=None, *, execution_date=None, group_id=None, refresh_schedule=None):
+            nonlocal planning_day, refresh_parent, task_names
+            if group_id is None and self.back.get_group_type(self.current_group_id) == 'notes':
+                self.open_note_editor()
+                return
+            groups = {item["id"]: item["name"] for item in self.back.get_groups()
+                      if item.get("type") != "notes"}
+            group.options = [ft.dropdown.Option(key=ident, text=name) for ident, name in groups.items()]
+            target = group_id or self.current_group_id
+            group.value = target if target in groups else "default"
+            task_names = {(task.get("group") or "default", normalized_name(task.get("name")))
+                          for task in self.back.read_tasks() if isinstance(task.get("name"), str)}
+            duplicate.visible = False
+            planning_day = execution_date
+            refresh_parent = refresh_schedule
+            scheduled = execution_date is not None
+            self.entry_task.value = ""
+            self.entry_task.label = "Название дела"
+            self.entry_task.hint_text = None
+            self.entry_task.border_color = None
+            self.entry_task.error = None
+            self.collapse_task.value = False
+            reminder.value = False
+            self.libs.update_text_counter(self.entry_task)
+            extra_info_dropdown.value = "execution_period" if scheduled else "created_date"
+            extra_section.expanded = scheduled
+            deadline_field.value = ""
+            deadline_field.error = None
+            deadline_picker.value = None
+            deadline_picker.open = False
+            period.reset(execution_date)
+            priority_dropdown.value = "Неважно"
+            attachments.reset()
+            update_extra_controls()
+            self.open_page(cont_H, cont_AC, self.cancel, "new-task")
+
+        self.open_new_task = open_new_task
         self.button_add_task.on_click = open_new_task
 
     def build_status_border(self, visible):
@@ -433,8 +551,8 @@ class MainWidgets(Utils3):
             )
         return self.main_cont, self.btns_cont, self.tasks_cont
 
-    def build_loading_widget(self):
+    def build_loading_widget(self, *, on_exit=None, on_catch=None):
         """Индикатор с отдельной декоративной игрой для долгой загрузки."""
-        return LoadingScreen(self.libs)
+        return LoadingScreen(self.libs, on_exit=on_exit, on_catch=on_catch)
 
 __all__ = ["MainWidgets", "Utils3"]

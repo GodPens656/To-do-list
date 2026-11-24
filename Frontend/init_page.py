@@ -6,7 +6,7 @@ from time import monotonic
 
 import flet as ft
 from .controls import LazyListView
-from .dayplanner import PlannerHost
+from .dayplanner import PlannerHost, contrast_color
 from Backend.app_paths import get_assets_dir
 from Backend.core import Backend
 from Backend.extended import Backend2
@@ -15,6 +15,7 @@ from Backend.validation import (
     MAX_GROUP_NAME_LENGTH, MAX_TEXT_LENGTH, should_collapse_task, text_length_error,
 )
 from Backend.attachments import AttachmentQuotaError
+from Backend.execution_period import execution_period_bounds
 from Backend.cloud import Cloud
 from .libs import Fr_Libs
 from .auth import AuthWidgets
@@ -23,6 +24,7 @@ from .main import ALL_TASKS_GROUP_ID, MainWidgets
 from .notes import NotesMixin
 from .reordering import ReorderingMixin
 from .attachments import AttachmentEditor, clipboard
+from .execution_period import ExecutionPeriodEditor
 from Backend.notifications import NotificationService
 from Backend.autoupdate import AutoUpdateService
 from .theme import (
@@ -163,6 +165,7 @@ class Front(NotesMixin, ReorderingMixin):
         self.application_updates = ApplicationUpdatePrompt(self.page, lambda: self.libs)
 
         def _on_close(e=None):
+            self.utils.stop_execution_period_badges()
             self._stop_loading_game()
             self.notification_service.stop()
             self.auto_update_service.stop()
@@ -374,6 +377,7 @@ class Front(NotesMixin, ReorderingMixin):
         )
         self._apply_page_theme()
 
+        self.utils.stop_execution_period_badges()
         self.utils = AuthWidgets(
             self.cloud,
             self.back,
@@ -527,10 +531,11 @@ class Front(NotesMixin, ReorderingMixin):
             self.add_input(self.button_add_task)
         self.add_input(self.settings)
         self.add_input(self.auth_btn)
+        self.add_input(self.today_btn)
         self.add_input(self.undo_btn)
-        self.add_input(self.upd_btn)
         search_row = None
         if not self.phone:
+            self.add_input(self.upd_btn)
             if self.action_panel_position in {"left", "right"}:
                 self.search_field.width = None
                 self.search_field.expand = True
@@ -547,7 +552,7 @@ class Front(NotesMixin, ReorderingMixin):
         progress = self.upload_progress_cont if self.phone else None
         if self.phone:
             self.btns_cont.content = ft.Column([actions, progress], spacing=0)
-            labels = ["Настройки", "Аккаунт", "Отмена", "Обновить"]
+            labels = ["Настройки", "Аккаунт", "Сегодня", "Отмена"]
             if not floating:
                 labels.insert(0, "Добавить")
             self.libs.style_glass_toolbar(self.btns_cont, actions, labels=labels)
@@ -831,6 +836,18 @@ class Front(NotesMixin, ReorderingMixin):
                 reverse=self.current_sort == "priority_desc",
             )
 
+        elif self.current_sort in ("execution_period_asc", "execution_period_desc"):
+            with_period = []
+            without_period = []
+            for task in tasks:
+                bounds = execution_period_bounds(task) if task.get("info_type") == "execution_period" else None
+                if bounds:
+                    with_period.append((bounds[0], task))
+                else:
+                    without_period.append(task)
+            with_period.sort(key=lambda item: item[0], reverse=self.current_sort == "execution_period_desc")
+            tasks = [task for _, task in with_period] + without_period
+
         # Стабильная сортировка сохраняет порядок основного фильтра внутри
         # каждой из двух групп статусов.
         if self.current_status_sort == "incomplete_first":
@@ -904,6 +921,8 @@ class Front(NotesMixin, ReorderingMixin):
                 ft.dropdown.Option(key="priority_asc", text="По важности - по возрастанию"),
                 ft.dropdown.Option(key="deadline_desc", text="По дедлайну - по убыванию"),
                 ft.dropdown.Option(key="deadline_asc", text="По дедлайну - по возрастанию"),
+                ft.dropdown.Option(key="execution_period_asc", text="По периоду выполнения\n- по приближенности"),
+                ft.dropdown.Option(key="execution_period_desc", text="По периоду выполнения\n- по удаленности"),
             ],
         )
         additional_filter = ft.Dropdown(
@@ -1221,6 +1240,7 @@ class Front(NotesMixin, ReorderingMixin):
             ft.dropdown.Option(key="created_date", text="Дата создания дела"),
             ft.dropdown.Option(key="deadline", text="Дедлайн дела"),
             ft.dropdown.Option(key="priority", text="Важность дела"),
+            ft.dropdown.Option(key="execution_period", text="Период выполнения"),
         ])
         deadline_field = ft.TextField(
                                       label="Дедлайн через (дней)" if deadline_as_days else "Дедлайн дела",
@@ -1237,6 +1257,7 @@ class Front(NotesMixin, ReorderingMixin):
                      ("Неважно", "Важно", "Очень важно")],
             visible=kind == "priority")
         priority_row = ft.Row([priority_dropdown], visible=priority_dropdown.visible)
+        period = ExecutionPeriodEditor(self, metadata, visible=kind == "execution_period")
 
         def on_deadline_change(event):
             picked = self._picker_event_date(event)
@@ -1256,6 +1277,7 @@ class Front(NotesMixin, ReorderingMixin):
             deadline_button.visible = selector.value == "deadline" and not deadline_as_days
             priority_dropdown.visible = selector.value == "priority"
             priority_row.visible = priority_dropdown.visible
+            period.control.visible = selector.value == "execution_period"
             # Переразметка видимых полей ограничена формой метаданных.
             self._update_control(dialog["Main Cont"])
 
@@ -1267,12 +1289,17 @@ class Front(NotesMixin, ReorderingMixin):
         )
         attachments.refresh()
         controls[-1:-1] = self.libs.create_task_form_sections(
-            [reminder, label, ft.Row([selector]), deadline_field, deadline_button, priority_row],
+            [reminder, label, ft.Row([selector]), deadline_field, deadline_button, priority_row, period.control],
             attachments.control,
         )
 
         def values():
             selected = selector.value
+            period_values = period.values() if selected == "execution_period" else {
+                "execution_start": "", "execution_end": "",
+            }
+            if period_values is None:
+                return None
             selected_deadline_days = ""
             if selected == "deadline" and deadline_as_days:
                 try:
@@ -1297,13 +1324,15 @@ class Front(NotesMixin, ReorderingMixin):
                 "deadline_days": selected_deadline_days,
                 "priority": priority_dropdown.value if selected == "priority" else "Неважно",
                 "info_type": selected,
+                **period_values,
                 "attachments": attachments.values(),
                 "reminder": reminder.value,
                 "collapse": should_collapse_task(dialog["entry_task"].value, collapse_task.value),
             }
         return values
 
-    def open_page(self, header, content, cancel_button=None, route="dialog", *, width=None):
+    def open_page(self, header, content, cancel_button=None, route="dialog", *, width=None,
+                  replace=False):
         """Открывает экран оптимизированно на сайте и через View на клиентах."""
         self._stop_loading_game()
         self._cancel_reordering()
@@ -1314,12 +1343,14 @@ class Front(NotesMixin, ReorderingMixin):
             back.on_click = self.close_page
         body = self.libs.collection_widgets_fo_dialog(header, content, self.border, width=width)
         if self.web:
-            self._set_screen(body, push=True)
+            self._set_screen(body, push=not replace)
         else:
-            path = f"/{route}-{len(self.page.views)}"
-            self.page.views.append(
-                self.libs.view(route=path, controls=[body], padding=self.dialog_padding)
-            )
+            path = f"/{route}-{len(self.page.views) - int(replace)}"
+            view = self.libs.view(route=path, controls=[body], padding=self.dialog_padding)
+            if replace:
+                self.page.views[-1] = view
+            else:
+                self.page.views.append(view)
             asyncio.create_task(self.page.push_route(path))
             self.page.update()
             ft.context.disable_auto_update()
@@ -1336,12 +1367,13 @@ class Front(NotesMixin, ReorderingMixin):
                  mark_as_daily_repeat=False, created_date=None, deadline=None,
                  priority='Неважно', info_type='created_date', *, task_id=None,
                  group_settings=None, defer_update=False, attachments=None, collapse=False,
-                 reminder=False):
+                 reminder=False, execution_start=None, execution_end=None, refresh_parent=None):
         """Функция для добавления дела.
 
         mark_as_daily_repeat=True помечает создаваемое дело как ежедневное
         (повторяющееся) — используется при автодобавлении из
         check_and_add_repeat_task.
+        refresh_parent обновляет экран расписания перед закрытием формы.
         """
         new_task = bool(new_task)
         if (new_task or repeat_task) and not self._validate_text_length(self.entry_task, name_task):
@@ -1355,7 +1387,6 @@ class Front(NotesMixin, ReorderingMixin):
             self.entry_task.label = "Название дела"
             self.entry_task.border_color = None
 
-            delo_obr = self.back.auto_add_new_string(name_task)
             target_group_id = group_id or (
                 'default' if self.current_group_id == ALL_TASKS_GROUP_ID else self.current_group_id
             ) or 'default'
@@ -1367,30 +1398,36 @@ class Front(NotesMixin, ReorderingMixin):
                     deadline=deadline, priority=priority, info_type=info_type,
                     attachments=attachments,
                     collapse=collapse, reminder=reminder,
+                    execution_start=execution_start, execution_end=execution_end,
                 )
                 if id_ is False:
                     return False
+                if refresh_parent is not None:
+                    refresh_parent()
                 self.close_dlg("f")  # Закрываем диалог
             elif repeat_task:
                 id_ = self.back.saveB(name_task, target_group_id, is_repeat=mark_as_daily_repeat,
-                                      attachments=attachments, collapse=collapse, reminder=reminder)
+                                      created_date=created_date, deadline=deadline, priority=priority,
+                                      info_type=info_type, execution_start=execution_start,
+                                      execution_end=execution_end, attachments=attachments,
+                                      collapse=collapse, reminder=reminder)
             else:
                 id_ = task_id if task_id is not None else self.back.read_id(name_task)
             # Храним и ищем исходное название; переносы нужны только для показа.
 
-            if (new_task or repeat_task) and not self._task_group_is_visible(target_group_id):
+            if new_task or repeat_task:
                 self.cloud.alg_for_redact()
                 self.back.delete_empty_lines()
-                self.page.update()
-                return False
+                if new_task and refresh_parent is not None:
+                    return True
+                if not self._task_group_is_visible(target_group_id):
+                    self.page.update()
+                    return True
 
             if created_date is None and id_ and task_id is None:
                 created_date = self.back.read_created_date(id_)
 
             if new_task or repeat_task:
-                self.cloud.alg_for_redact()
-                self.back.delete_empty_lines()
-
                 # Возврат из формы уже мог перестроить весь открытый список.
                 if new_task and any(card.key == id_ for card in self.tasks_cont.content.controls):
                     return True
@@ -1414,162 +1451,139 @@ class Front(NotesMixin, ReorderingMixin):
                     self._update_control(self.main_cont)
                     return True
 
-            async def copy_task_name(e):
-                name = self.back.read_name(id_)
-                if name is None:
-                    return
-                try:
-                    await clipboard(self.page).set(name)
-                except Exception:
-                    self.libs.open_dialog(
-                        "Копирование дела", "Не удалось скопировать название дела в буфер обмена.",
-                        self.page,
-                    )
-
-            def make_task_repeating(e):
-                task_data = self.back.get_task(id_)
-                if task_data is not None:
-                    self.open_repeat_dialog(
-                        name=self.back.read_name(id_), group_id=task_data.get("group", "default"),
-                    )
-
-            widgets = self.utils.create_row_with_task(
-                delo_obr, status, id_, created_date, target_group_id, deadline, priority, info_type,
+            row = self._create_main_task_row(
+                name_task, status, id_, created_date=created_date, group_id=target_group_id,
+                deadline=deadline, priority=priority, info_type=info_type,
                 group_settings=group_settings,
                 attachments=attachments,
-                on_copy=copy_task_name, on_repeat=make_task_repeating,
                 collapse=collapse,
+                execution_start=execution_start, execution_end=execution_end,
             )
-            row = widgets[0]
-            row.data = name_task  # Поиск не зависит от переносов для отображения.
-            row.key = id_
-
-            self.to_task_content(row)  # Добавляем GUI с делами
-            if self.current_search:
-                row.visible = self.current_search in name_task.lower()
-
-            async def delete_task(e, id_task, row_widget):
-                print("deleted task")
-                self.back.kill_taskB(id_task)
-                self.back.delete_empty_lines()
-                if row_widget in self.tasks_cont.content.controls:
-                    self.tasks_cont.content.controls.remove(row_widget)
-                self.apply_search_filter(self.current_search)
-                self._update_control(self.main_cont)
-                self.cloud.alg_for_redact()
-
-            def redact_task(e, id_task, row_widget):
-                """Функция для редактирования дела"""
-
-                @self._guard_attachment_quota
-                def real_redact(e=None):
-                    """Именно редактирование дела"""
-                    if not self._validate_text_length(entry_new_task):
-                        return
-                    new_name = entry_new_task.value
-                    metadata = metadata_values()
-                    if metadata is None:
-                        return
-                    self.back.redact_taskB(id_task, new_name, metadata)
-
-                    # Пересобираем строку целиком, чтобы сразу обновились не
-                    # только название, но и дедлайн/важность, их цвет и кнопки.
-                    task_data = self.back.get_task(id_task)
-                    if task_data is not None:
-                        if self.current_sort or self.current_status_sort:
-                            self.close_page()
-                            self.cloud.alg_for_redact()
-                            self._rebuild_sorted_tasks()
-                            return
-                        display_name = self.back.auto_add_new_string(new_name)
-                        rebuilt_widgets = self.utils.create_row_with_task(
-                            display_name,
-                            task_data.get("status", False),
-                            id_task,
-                            task_data.get("created_date"),
-                            task_data.get("group", "default"),
-                            task_data.get("deadline", ""),
-                            task_data.get("priority", "Неважно"),
-                            task_data.get("info_type", "created_date"),
-                            attachments=task_data.get("attachments"),
-                            collapse=task_data.get("collapse", False),
-                            on_copy=copy_task_name, on_repeat=make_task_repeating,
-                        )
-                        rebuilt_row = rebuilt_widgets[0]
-                        rebuilt_row.data = new_name
-                        rebuilt_row.key = id_task
-                        if self.current_search:
-                            rebuilt_row.visible = self.current_search in new_name.lower()
-
-                        controls = self.tasks_cont.content.controls
-                        if row_widget in controls:
-                            controls[controls.index(row_widget)] = rebuilt_row
-                            bind_task_actions(rebuilt_widgets, rebuilt_row)
-                            self.apply_search_filter(self.current_search)
-
-                    self.close_page()
-                    self.cloud.alg_for_redact()
-                    self.page.update()
-
-                """Импорт виджетов"""
-                form_widgets = self.libs.widgets_for_ask_task(
-                    "Введите новое название дела",
-                    "Изменить дело",
-                    "Редактирование дела",
-                )
-                save_button = form_widgets["btn_create_task"]
-                save_button.on_click = real_redact
-                cancel2 = form_widgets["cancel"]
-                cancel2.on_click = self.close_dlg
-                entry_new_task = form_widgets["entry_task"]
-                entry_new_task.value = self.back.read_name(id_task)
-                self.libs.update_text_counter(entry_new_task)
-                entry_new_task.on_submit = save_button.on_click
-                metadata_values = self._add_task_metadata_controls(
-                    form_widgets, self.back.get_task(id_task)
-                )
-                cont_AC = form_widgets.get("Main Cont")
-                cont_H = form_widgets.get("Header")
-
-                """Открытие диалога"""
-                self.open_modified_dialog(cont_H, cont_AC, cancel2)
-
-            def bind_task_actions(task_widgets, task_row):
-                self._bind_record_reordering(task_row)
-                checkbox = task_widgets[4]
-
-                def save_status_and_refresh(event):
-                    self.utils.on_change_checkbox(
-                        event, id_, checkbox.value, task_row, task_widgets[3], update=False,
-                    )
-                    if self.current_status_sort:
-                        self._reorder_task_cards()
-                    self._refresh_task_overview()
-                    if self.current_status_sort:
-                        self._update_control(self.main_cont)
-                    else:
-                        # Без сортировки порядок карточек не меняется: достаточно
-                        # самой строки и сводки, без обхода остальных дел.
-                        self._update_control(task_row, self.task_overview)
-
-                if checkbox is not None:
-                    checkbox.on_change = save_status_and_refresh
-                task_widgets[1].on_click = lambda e, i=id_, r=task_row: self.page.run_task(
-                    delete_task, e, i, r
-                )
-                task_widgets[2].on_click = lambda e, i=id_, r=task_row: redact_task(
-                    e, i, r
-                )
-
-            bind_task_actions(widgets, row)
-            # Render the row only after its actions are bound. This makes newly
-            # added tasks interactive immediately and is also safe while an
-            # entire group screen is still being assembled.
+            self.to_task_content(row)
             if not defer_update:
                 self._refresh_task_overview()
                 # Новая карточка, прогресс и счётчики находятся в main_cont.
                 self._update_control(self.main_cont)
             return True
+
+    def _create_main_task_row(self, name, status, task_id, **card_options):
+        def on_deleted(row):
+            controls = self.tasks_cont.content.controls
+            if row in controls:
+                controls.remove(row)
+            self.apply_search_filter(self.current_search)
+            self._update_control(self.main_cont)
+
+        def on_saved(row, new_name):
+            task = self.back.get_task(task_id)
+            if task is not None:
+                if self.current_sort or self.current_status_sort:
+                    self.close_page()
+                    self.cloud.alg_for_redact()
+                    self._rebuild_sorted_tasks()
+                    return
+                controls = self.tasks_cont.content.controls
+                if row in controls:
+                    controls[controls.index(row)] = self._create_main_task_row(
+                        new_name, task.get("status", False), task_id,
+                        created_date=task.get("created_date"), group_id=task.get("group", "default"),
+                        deadline=task.get("deadline", ""), priority=task.get("priority", "Неважно"),
+                        info_type=task.get("info_type", "created_date"),
+                        execution_start=task.get("execution_start"), execution_end=task.get("execution_end"),
+                        attachments=task.get("attachments"), collapse=task.get("collapse", False),
+                    )
+                    self.apply_search_filter(self.current_search)
+            self.close_page()
+            self.cloud.alg_for_redact()
+            self.page.update()
+
+        row, task_text, checkbox = self._create_task_card(
+            name, status, task_id, on_saved=on_saved, on_deleted=on_deleted, **card_options,
+        )
+        row.data = name  # Поиск не зависит от переносов для отображения.
+        row.key = task_id
+        if self.current_search:
+            row.visible = self.current_search in name.lower()
+        self._bind_record_reordering(row)
+
+        def save_status_and_refresh(event):
+            self.utils.on_change_checkbox(event, task_id, checkbox.value, row, task_text, update=False)
+            if self.current_status_sort:
+                self._reorder_task_cards()
+            self._refresh_task_overview()
+            if self.current_status_sort:
+                self._update_control(self.main_cont)
+            else:
+                self._update_control(row, self.task_overview)
+
+        checkbox.on_change = save_status_and_refresh
+        return row
+
+    def _create_task_card(self, name, status, task_id, *, on_saved, on_deleted,
+                          before_open=None, interactive=True, **card_options):
+        async def copy_task_name(_):
+            current_name = self.back.read_name(task_id)
+            if current_name is None:
+                return
+            try:
+                await clipboard(self.page).set(current_name)
+            except Exception:
+                self.libs.open_dialog(
+                    "Копирование дела", "Не удалось скопировать название дела в буфер обмена.", self.page,
+                )
+
+        def make_task_repeating(_):
+            task = self.back.get_task(task_id)
+            if task is not None:
+                if before_open is not None:
+                    before_open()
+                self.open_repeat_dialog(
+                    name=self.back.read_name(task_id), group_id=task.get("group", "default"),
+                )
+
+        row, delete, edit, task_text, checkbox = self.utils.create_row_with_task(
+            self.back.auto_add_new_string(name), status, task_id,
+            on_copy=copy_task_name, on_repeat=make_task_repeating, interactive=interactive,
+            **card_options,
+        )
+
+        if interactive:
+            async def delete_task(_):
+                self.back.kill_taskB(task_id)
+                self.back.delete_empty_lines()
+                on_deleted(row)
+                self.cloud.alg_for_redact()
+
+            def edit_task(_):
+                task = self.back.get_task(task_id)
+                if task is not None:
+                    if before_open is not None:
+                        before_open()
+                    self._open_task_editor(task, lambda new_name: on_saved(row, new_name))
+
+            delete.on_click = lambda event: self.page.run_task(delete_task, event)
+            edit.on_click = edit_task
+        return row, task_text, checkbox
+
+    def _open_task_editor(self, task, on_saved):
+        form = self.libs.widgets_for_ask_task(
+            "Введите новое название дела", "Изменить дело", "Редактирование дела",
+        )
+        entry = form["entry_task"]
+        entry.value = str(task.get("name", "")).replace("{N}", "\n")
+        self.libs.update_text_counter(entry)
+        metadata_values = self._add_task_metadata_controls(form, task)
+
+        @self._guard_attachment_quota
+        def save(_=None):
+            if not self._validate_text_length(entry):
+                return
+            metadata = metadata_values()
+            if metadata is not None and self.back.redact_taskB(task["id"], entry.value, metadata) is not False:
+                on_saved(entry.value)
+
+        form["btn_create_task"].on_click = entry.on_submit = save
+        self.open_modified_dialog(form["Header"], form["Main Cont"], form["cancel"])
 
     def close_dlg(self, e):
         self.entry_task.label = ""
@@ -1627,7 +1641,7 @@ class Front(NotesMixin, ReorderingMixin):
 
         self.settings_cont, a, primechanya, dialogs = (
             self.utils2.build_widgets_for_settings(
-                self.update_tasks,
+                self.update_and_show_groups,
                 self.open_repeat_dialog,
                 self.open_postponed_dialog,
                 self.page,
@@ -1647,6 +1661,7 @@ class Front(NotesMixin, ReorderingMixin):
         special["button"].on_click = lambda e: self.open_special_tasks()
         dialogs["schedule"]["button"].on_click = lambda e: self.open_schedule()
         dialogs["achievements"]["button"].on_click = lambda e: self.open_achievements()
+        dialogs["loading_game"]["button"].on_click = lambda e: self.open_loading_game()
 
         # «Управление делами» и «Общие настройки» теперь ExpansionTile:
         # их содержимое уже встроено в окно настроек, on_click не нужен.
@@ -1697,12 +1712,28 @@ class Front(NotesMixin, ReorderingMixin):
         )
 
     def open_schedule(self):
+        self.open_modified_dialog2(*self.utils2.build_dialog_schedules(
+            self.open_day_schedule, self.open_month_schedule,
+        ))
+
+    def open_day_schedule(self, *, back_tooltip="Назад к расписаниям", day=None, group_id="",
+                          replace=False):
+        from .daily_schedule import DailyTaskSchedule
+
+        self.daily_schedule = DailyTaskSchedule(self, back_tooltip=back_tooltip, day=day, group_id=group_id)
+        self.open_page(
+            self.daily_schedule.header, self.daily_schedule.content,
+            self.daily_schedule.back, "schedule-day", width=self.daily_schedule.width, replace=replace,
+        )
+
+    def open_month_schedule(self, *, back_tooltip="Назад к расписаниям", day=None, group_id="",
+                            replace=False):
         from .schedule import TaskSchedule
 
-        self.task_schedule = TaskSchedule(self)
+        self.task_schedule = TaskSchedule(self, back_tooltip=back_tooltip, day=day, group_id=group_id)
         self.open_page(
             self.task_schedule.header, self.task_schedule.content,
-            self.task_schedule.back, "schedule", width=self.task_schedule.width,
+            self.task_schedule.back, "schedule", width=self.task_schedule.width, replace=replace,
         )
 
     def _open_special_task_info(self, repeating):
@@ -2256,10 +2287,34 @@ class Front(NotesMixin, ReorderingMixin):
         if loading is not None:
             loading.stop()
 
-    def _open_loading_view(self):
+    def open_loading_game(self):
+        async def exit_game(_):
+            if self._loading_widget is loading:
+                self._close_loading_view(token)
+
+        loading = self.main_widgets.build_loading_widget(
+            on_exit=exit_game, on_catch=self._record_loading_game_catch,
+        )
+        token = self._open_loading_view(loading)
+
+    def _record_loading_game_catch(self, streak):
+        try:
+            improved = self.back.record_loading_game_catch(streak)
+        except (OSError, RuntimeError, ValueError):
+            self.libs.open_dialog(
+                "Игра при загрузке", "Не удалось сохранить пойманную карточку. Попробуйте ещё раз.",
+                self.page,
+            )
+            return False
+        if improved and self.back.is_authenticated():
+            self.cloud.alg_for_redact()
+        return True
+
+    def _open_loading_view(self, loading=None):
         """Открывает загрузку подходящим для платформы способом."""
         self._stop_loading_game()
-        loading = self.main_widgets.build_loading_widget()
+        if loading is None:
+            loading = self.main_widgets.build_loading_widget()
         self._loading_widget = loading
         if self.web:
             self._loading_token = loading
@@ -2390,6 +2445,8 @@ class Front(NotesMixin, ReorderingMixin):
             self.back.saveB(task, group_id, is_repeat=True,
                             deadline=metadata["deadline"], priority=metadata["priority"],
                             info_type=metadata["info_type"], attachments=metadata.get("attachments"),
+                            execution_start=metadata.get("execution_start"), execution_end=metadata.get("execution_end"),
+                            schedule_origin=metadata.get("schedule_origin"),
                             collapse=metadata.get("collapse", False), reminder=metadata.get("reminder", False))
 
         if tasks:
@@ -2512,6 +2569,8 @@ class Front(NotesMixin, ReorderingMixin):
             self.back.saveB(task, group_id, is_repeat=True,
                             deadline=metadata["deadline"], priority=metadata["priority"],
                             info_type=metadata["info_type"], attachments=metadata.get("attachments"),
+                            execution_start=metadata.get("execution_start"), execution_end=metadata.get("execution_end"),
+                            schedule_origin=metadata.get("schedule_origin"),
                             collapse=metadata.get("collapse", False), reminder=metadata.get("reminder", False))
 
         if tasks:
@@ -2566,6 +2625,7 @@ class Front(NotesMixin, ReorderingMixin):
                 "f", name, status, False, False, created_date=created_date,
                 deadline=data.get("deadline", ""), priority=data.get("priority", "Неважно"),
                 info_type=data.get("info_type", "created_date"),
+                execution_start=data.get("execution_start"), execution_end=data.get("execution_end"),
                 group_id=data.get("group", "default"), task_id=data["id"],
                 group_settings=settings_by_group.get(data.get("group", "default"), group_settings),
                 defer_update=True,
@@ -2630,6 +2690,7 @@ class Front(NotesMixin, ReorderingMixin):
         if signature != getattr(self, "_group_tabs_signature", None):
             self._cancel_reordering()
             self._group_tabs_signature = signature
+            self._group_tab_icons = {}
             self.group_tab_bar.tabs = [
                 ft.Tab(
                     label=self._group_tab_label(group),
@@ -2641,16 +2702,23 @@ class Front(NotesMixin, ReorderingMixin):
         self.group_tabs.selected_index = next(
             (index for index, group in enumerate(groups) if group["id"] == self.current_group_id), 0,
         )
+        if self._group_tab_icons:
+            selected_color = contrast_color(self.ProgressColor)
+            for group_id, icon in self._group_tab_icons.items():
+                icon.color = selected_color if group_id == self.current_group_id else None
 
     def _group_tab_label(self, group):
+        icon = ft.Icon(ft.Icons.NOTES_ROUNDED if group.get("type") == "notes"
+                       else ft.Icons.CHECKLIST_ROUNDED, size=18)
         label = ft.Row([
-            ft.Icon(ft.Icons.NOTES_ROUNDED if group.get("type") == "notes"
-                    else ft.Icons.CHECKLIST_ROUNDED, size=18),
+            icon,
             ft.Text(group["name"] if len(group["name"]) <= 24
                     else group["name"][:23] + "…", max_lines=1),
             *([ft.Icon(ft.Icons.LINK_ROUNDED, size=16)] if group.get("is_shared") else []),
         ], spacing=8, tight=True)
         if not self.phone and group["id"] != ALL_TASKS_GROUP_ID:
+            # The context menu's local Theme overrides the TabBar's inherited icon color.
+            self._group_tab_icons[group["id"]] = icon
             _, items = self._group_menu_actions(group, self._refresh_groups_from_tab)
             label = ft.Container(
                 content=ft.ContextMenu(content=label, secondary_items=items, tertiary_trigger=None),
@@ -3052,14 +3120,29 @@ class Front(NotesMixin, ReorderingMixin):
         self.notification_service.start()
 
         if self.load_screen:
-            loading_token = self._open_loading_view()
-            loading_widget = self._loading_widget
+            preparing_data = True
+            pending_streak = 0
+
+            def record_catch(streak):
+                nonlocal pending_streak
+                if not preparing_data:
+                    return self._record_loading_game_catch(streak)
+                # Writing a record during download could invalidate the cloud snapshot.
+                pending_streak = max(pending_streak, streak)
+                return True
+
+            loading_widget = self.main_widgets.build_loading_widget(on_catch=record_catch)
+            loading_token = self._open_loading_view(loading_widget)
 
             async def do_update_and_finish():
+                nonlocal preparing_data
                 try:
                     await asyncio.to_thread(self._refresh_task_data, refresh_cloud)
                     if self._loading_widget is not loading_widget:
                         return
+                    preparing_data = False
+                    if pending_streak:
+                        self._record_loading_game_catch(pending_streak)
                     if on_complete in (self.show_groups, self.show_start_screen):
                         # These screens restore the saved filter. Do that before
                         # the cooperative build to avoid a second synchronous one.
@@ -3074,6 +3157,8 @@ class Front(NotesMixin, ReorderingMixin):
                         on_complete()
                     print("end")
                 except Exception:
+                    if preparing_data and pending_streak and self._loading_widget is loading_widget:
+                        self._record_loading_game_catch(pending_streak)
                     self.libs.open_dialog(
                         "Обновление дел",
                         "Не удалось загрузить дела. Проверьте подключение и попробуйте ещё раз.",

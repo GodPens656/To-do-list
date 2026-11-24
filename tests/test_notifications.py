@@ -12,6 +12,7 @@ from Backend.extended import Backend2
 from Backend.notifications import NotificationService
 from Backend.webstorage import WebSessionStore
 from Frontend.settings import Utils2
+from src.flet_local_notifications import LocalNotifications
 from test_glass import walk_controls
 from test_ui_state import make_front, task_menu
 
@@ -81,7 +82,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.settings["notification_deadline_enabled"] = False
         self.assertEqual(self.bodies(), ['Есть очень важные дела в группе "Работа"'])
         self.settings["notification_important_enabled"] = False
-        self.assertEqual(self.bodies(), [])
+        self.assertEqual(self.bodies(), [NotificationService.BODY])
 
     def test_ignores_completed_lower_priorities_notes_and_missing_groups(self):
         self.add_task(status=True, priority="Очень важно", deadline="18-10-2026")
@@ -90,13 +91,13 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.add_task("deleted", priority="Очень важно", deadline="18-10-2026")
         self.data["repeat_tasks"] = [{"group": "work", "priority": "Очень важно"}]
         self.data["postponed"] = [{"group": "work", "deadline": "18-10-2026"}]
-        self.assertEqual(self.bodies(), [])
+        self.assertEqual(self.bodies(), [NotificationService.BODY])
 
     def test_deadline_is_tomorrow_only_and_invalid_dates_are_ignored(self):
         for deadline in (None, "", "invalid", "31-02-2026", "16-10-2026",
                          "17-10-2026", "19-10-2026"):
             self.add_task(deadline=deadline)
-        self.assertEqual(self.bodies(), [])
+        self.assertEqual(self.bodies(), [NotificationService.BODY])
         self.add_task(deadline="18-10-2026")
         self.assertEqual(self.bodies(), ['Скоро подойдёт дедлайн в делах группы "Работа"'])
         check_dt = datetime.datetime(2026, 12, 31, 23, 59)
@@ -111,6 +112,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.service._notify_desktop()
         self.assertEqual(self.service.show_desktop_notification.call_args_list, [
             call("To-do", 'Есть очень важные дела в группе "Работа"'),
+            call("To-do", NotificationService.BODY),
         ])
 
     def test_only_current_opted_in_tasks_repeat_at_each_tick(self):
@@ -131,7 +133,29 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.data["tasks"][1]["name"] = "Купить хлеб"
         self.assertEqual(self.bodies(), ["Не забывайте:\nКупить хлеб"])
         self.data["tasks"][1]["status"] = True
-        self.assertEqual(self.bodies(), [])
+        self.assertEqual(self.bodies(), [NotificationService.BODY])
+
+    async def test_general_reminder_reaches_both_native_channels_with_legacy_tasks(self):
+        self.settings.update(notification_important_enabled=False, notification_deadline_enabled=False)
+        self.add_task(name="Дело без персонального напоминания")
+        self.service._notify_desktop()
+        self.service.show_desktop_notification.assert_called_once_with("To-do", NotificationService.BODY)
+
+        self.service.phone = True
+        self.service.ANDROID_PRELOAD_COUNT = 1
+        self.service.notifications = LocalNotifications()
+        with patch.object(LocalNotifications, "_invoke_method", new_callable=AsyncMock) as invoke:
+            await self.service.refresh_android_schedule()
+            self.settings["notifications_enabled"] = False
+            await self.service.refresh_android_schedule()
+        self.assertEqual(invoke.await_args_list, [
+            call("cancel_all", {}),
+            call("schedule", {
+                "id": 100000, "title": "To-do", "body": NotificationService.BODY,
+                "delay_seconds": 900,
+            }),
+            call("cancel_all", {}),
+        ])
 
     def test_desktop_obeys_master_switch_and_quiet_hours(self):
         self.add_task(name="Позвонить", reminder=True)
@@ -190,7 +214,10 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.service._schedule_android_notification.reset_mock()
         self.data["tasks"][0]["status"] = True
         await self.service.refresh_android_schedule()
-        self.service._schedule_android_notification.assert_not_awaited()
+        self.service._schedule_android_notification.assert_awaited_once_with(
+            100000, 900, "To-do", NotificationService.BODY,
+        )
+        self.service._schedule_android_notification.reset_mock()
         self.settings["notifications_enabled"] = False
         await self.service.refresh_android_schedule()
         self.assertEqual(self.service.notifications.cancel_all_notifications.await_count, 3)
@@ -270,7 +297,7 @@ class TaskReminderFormTests(unittest.TestCase):
         data["repeat_tasks"][0]["last_date"] = "01-01-2000"
         front.back._save(data)
         service = NotificationService(Mock(), False, lambda: {}, data_provider=front.back._load)
-        self.assertEqual(service._notification_bodies({}, NOW), [])
+        self.assertEqual(service._notification_bodies({}, NOW), [NotificationService.BODY])
         front.check_and_add_repeat_task()
         front.check_and_add_postponed_task()
         self.assertEqual(service._notification_bodies({}, NOW),

@@ -68,19 +68,42 @@ def parse_date(value):
         return None
 
 
-def build_overdue_schedule(tasks, day, group_ids):
-    entries = []
+def _deadline_tasks(tasks, group_ids):
     for task in tasks:
-        if (not isinstance(task, dict) or task.get("status")
-                or task.get("info_type", "deadline") != "deadline"):
+        if not isinstance(task, dict) or task.get("info_type", "deadline") != "deadline":
             continue
         due = parse_date(task.get("deadline"))
         group = task.get("group") or "default"
         name = task.get("name") or ""
-        if due and due < day and group in group_ids and isinstance(name, str) and name.strip():
-            entries.append(ScheduleEntry(due, name.replace("{N}", "\n"), "deadline",
-                                         group, task.get("id", "")))
+        if due and group in group_ids and isinstance(name, str) and name.strip():
+            yield task, ScheduleEntry(due, name.replace("{N}", "\n"), "deadline",
+                                      group, task.get("id", ""), bool(task.get("status")))
+
+
+def build_overdue_schedule(tasks, day, group_ids):
+    entries = [entry for _, entry in _deadline_tasks(tasks, group_ids)
+               if not entry.completed and entry.date < day]
     return sorted(entries, key=lambda entry: (entry.date, entry.name.casefold()))
+
+
+def build_daily_deadlines(tasks, day, group_ids, *, include_tomorrow=False):
+    """Show deadlines on the due date and on the day the task was added."""
+    cutoff = day + timedelta(days=1) if include_tomorrow else day
+    entries = []
+    for task, entry in _deadline_tasks(tasks, group_ids):
+        if entry.date < day:
+            continue
+        if entry.date <= cutoff:
+            entries.append(entry)
+            continue
+        origin = task.get("schedule_origin")
+        origin = origin if isinstance(origin, dict) else {}
+        if origin.get("kind") == "postponed":
+            continue  # The calendar already supplies the activation day.
+        added = parse_date(origin.get("date")) if origin.get("kind") == "repeat" else None
+        if (added or parse_date(task.get("created_date"))) == day:
+            entries.append(entry)
+    return sorted(entries, key=lambda entry: (entry.date, entry.completed, entry.name.casefold()))
 
 
 def normalize_weekdays(value):

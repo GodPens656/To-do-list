@@ -10,7 +10,7 @@ from PIL import ImageFont
 from Backend.app_paths import get_assets_dir
 from Backend.core import local_now
 from Backend.execution_period import describe_execution_period
-from Backend.schedule import build_daily_schedule, build_overdue_schedule
+from Backend.schedule import build_daily_deadlines, build_daily_schedule, build_overdue_schedule
 from .controls import ActionIconButton
 from .execution_period import ExecutionPeriodColor
 from .schedule import (
@@ -163,11 +163,27 @@ class DailyTaskSchedule:
                        ft.Row([navigation, self.mode_switch, ft.Container(expand=True),
                                self.group_filter, self.refresh_button], spacing=12),
                    ])
+        self.undo_button = None
+        view_controls = [self.add_task_button, self.view_switch]
+        footer = []
+        if front.phone:
+            self.undo_button = self.libs.create_style_button("Отмена", ft.Icons.UNDO_ROUNDED)
+            self.undo_button.tooltip = "Отменить последнее действие"
+            self.undo_button.style.padding = self.add_task_button.style.padding
+            self.undo_button.disabled = not front.back.can_undo()
+            self.undo_button.on_click = lambda _: front.undo_last_action(refresh_schedule=self.refresh)
+            view_controls = [self.view_switch]
+            footer.append(ft.Container(
+                content=ft.Row([self.add_task_button, self.undo_button], spacing=8, run_spacing=8,
+                               wrap=True, alignment=ft.MainAxisAlignment.CENTER),
+                width=float("inf"), padding=8, border_radius=12, bgcolor=self.secondary_cell_fill,
+                border=ft.Border.all(self.PANEL_BORDER_WIDTH, self.colors["SoftBorderColor"]),
+            ))
         self.content = self.libs.host(
             content=_ScheduleLayout([
                 ft.Container(ft.Column(toolbar, spacing=14), padding=ft.Padding.only(top=8)),
-                ft.Row([self.add_task_button, self.view_switch], spacing=8, run_spacing=8, wrap=True),
-                self.summary, self.empty, self.body,
+                ft.Row(view_controls, spacing=8, run_spacing=8, wrap=True),
+                self.summary, self.empty, self.body, *footer,
             ], self.refresh_clock),
             width=self.width, expand=True, padding=self.PANEL_PADDING,
             bgcolor=self.colors["ContBgColor"], border_radius=16,
@@ -401,12 +417,21 @@ class DailyTaskSchedule:
         if list_view:
             self.overdue = build_overdue_schedule(tasks, self.day, selected_groups) if is_today else []
             shown = {entry.task_id for entry in (*self.entries, *self.overdue) if entry.task_id}
+            tomorrow = self.day + timedelta(days=1)
+            deadlines = build_daily_deadlines(
+                tasks, self.day, selected_groups, include_tomorrow=is_today and tomorrow <= self.LAST_DAY,
+            )
+            self.due = []
+            for entry in deadlines:
+                if entry.task_id not in self._tasks_by_id or entry.task_id in shown:
+                    continue
+                self.due.append(entry)
+                shown.add(entry.task_id)
             scheduled = self.front.back2.read_schedule(
                 self.day, self.day, self.group_filter.value or None, today=self.today,
             ).get(self.day, [])
-            self.due = []
             for entry in scheduled:
-                if (entry.kind == "execution_period" or entry.group not in selected_groups
+                if (entry.kind in ("execution_period", "deadline") or entry.group not in selected_groups
                         or entry.task_id not in self._tasks_by_id or entry.task_id in shown):
                     continue
                 self.due.append(entry)
@@ -417,8 +442,10 @@ class DailyTaskSchedule:
         count = len(self.entries) + len(other_entries)
         group_count = len(groups_with_entries | {entry.group for entry in other_entries})
         day_label = "на сегодня" if is_today else "на выбранный день"
+        summary_label = "в расписании" if any(entry.kind == "deadline" and entry.date > self.day
+                                              for entry in other_entries) else day_label
         self.summary.value = (
-            f"Дел {day_label}: {count}   ·   Групп с делами: {group_count}"
+            f"Дел {summary_label}: {count}   ·   Групп с делами: {group_count}"
         )
         self.empty.value = (
             f"{day_label.capitalize()} ничего не запланировано." if list_view else

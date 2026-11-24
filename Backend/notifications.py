@@ -14,6 +14,7 @@ class NotificationService:
 
     TITLE = "To-do"
     BODY = "Не забывайте о своих делах"
+    TASK_REMINDER_TEXT = "Не забывайте"
     NOTIFICATION_ID = 1001
     ANDROID_PRELOAD_COUNT = 11
 
@@ -180,7 +181,8 @@ class NotificationService:
                 continue
             if task.get("reminder") and task.get("name"):
                 name = task["name"].replace("{N}", "\n")
-                bodies.append(f"Не забывайте:\n{name}")
+                separator = "\n" if len(name) > 50 else " "
+                bodies.append(f"{name}.{separator}{self.TASK_REMINDER_TEXT}")
             group_id = task.get("group", "default")
             if important_enabled and task.get("priority") == "Очень важно":
                 important_groups.add(group_id)
@@ -394,7 +396,12 @@ class NotificationService:
             if sys.platform == "win32":
                 encoded = body.encode("utf-16-le")
                 if len(encoded) > 510:
-                    body = encoded[:508].decode("utf-16-le", errors="ignore") + "…"
+                    reminder_line = f"\n{self.TASK_REMINDER_TEXT}"
+                    ending = "…"
+                    if body.endswith(f".{reminder_line}"):
+                        ending += reminder_line
+                    limit = 510 - len(ending.encode("utf-16-le"))
+                    body = encoded[:limit].decode("utf-16-le", errors="ignore") + ending
             plyer_notification.notify(
                 title=title,
                 message=body,

@@ -82,6 +82,9 @@ class DailyScheduleUiTests(unittest.TestCase):
         front.back.saveB("Встреча", work, **PERIOD)
         front.back.saveB("Оплатить счёт", work, deadline="29-10-2026", info_type="deadline")
         front.back.saveB("Личный срок", deadline="29-10-2026", info_type="deadline")
+        tomorrow = front.back.saveB("Срок завтра", work, deadline="30-10-2026", info_type="deadline")
+        front.back.saveB("Личный срок завтра", deadline="30-10-2026", info_type="deadline")
+        front.back.saveB("Срок послезавтра", work, deadline="31-10-2026", info_type="deadline")
         snapshot = front.back._load()
         snapshot["repeat_tasks"] = [dict(id="work-rule", name="Позвонить", group=work,
                                         repeat_type="week", repeat_value=[4], created_date="01-10-2026")]
@@ -97,10 +100,14 @@ class DailyScheduleUiTests(unittest.TestCase):
                              ["Просрочено", "По времени", "До конца дня"])
             cards = agenda_cards(schedule)
             self.assertEqual([card.data.name for card in cards],
-                             ["Отправить отчёт", "Встреча", "Оплатить счёт", "Отложенное", "Позвонить"])
+                             ["Отправить отчёт", "Встреча", "Оплатить счёт", "Срок завтра",
+                              "Отложенное", "Позвонить"])
+            self.assertEqual([entry.task_id for entry in schedule.due if entry.date > TODAY], [tomorrow])
             self.assertIsNone(schedule._focus_card)
             schedule.set_completed(late, True)
             self.assertEqual(schedule.overdue, [])
+            schedule.move_day(1)
+            self.assertEqual([entry.task_id for entry in schedule.due], [tomorrow])
 
     def test_end_of_day_only_shows_standard_cards_for_saved_tasks(self):
         front = make_front()
@@ -143,6 +150,30 @@ class DailyScheduleUiTests(unittest.TestCase):
                 checkbox.value = True
                 checkbox.on_change(None)
                 self.assertTrue(front.back.get_task(card.data.task_id)["status"])
+
+    def test_manual_and_repeated_deadlines_share_the_same_day_and_order(self):
+        front = make_front()
+        manual = front.back.saveB("Аванс", created_date="29-10-2026",
+                                  deadline="01-11-2026", info_type="deadline")
+        older = front.back.saveB("Старый срок", created_date="28-10-2026",
+                                 deadline="01-11-2026", info_type="deadline")
+        snapshot = front.back._load()
+        snapshot["repeat_tasks"] = [dict(
+            id="with-deadline", name="Встреча", repeat_type="week", repeat_value=[4],
+            created_date="01-10-2026", info_type="deadline", deadline_days="3",
+        )]
+        front.back._save(snapshot)
+
+        with patch("Frontend.daily_schedule.local_now", return_value=NOW), \
+             patch("Backend.extended.local_today", return_value=TODAY):
+            front.check_and_add_repeat_task()
+            repeat = next(task["id"] for task in front.back.read_tasks() if task.get("schedule_origin"))
+            schedule = DailyTaskSchedule(front)
+            self.assertEqual([card.data.task_id for card in agenda_cards(schedule)], [manual, repeat])
+            self.assertEqual([(entry.kind, entry.date) for entry in schedule.due],
+                             [("deadline", date(2026, 11, 1))] * 2)
+            schedule.move_day(3)
+            self.assertEqual([entry.task_id for entry in schedule.due], [manual, repeat, older])
 
     def test_period_marker_follows_the_main_period_color_at_each_transition(self):
         front = make_front()
@@ -510,6 +541,13 @@ class DailyScheduleUiTests(unittest.TestCase):
                 schedule = select_view(front.daily_schedule, view)
                 schedule_screen = front.screen_stack[-1]
                 self.assertIn(schedule.add_task_button, list(walk_controls(schedule_screen)))
+                if phone:
+                    panel = schedule.content.content.controls[-1]
+                    self.assertEqual(panel.content.controls, [schedule.add_task_button, schedule.undo_button])
+                    front.back.clear_undo()
+                    self.assertTrue(schedule.undo_button.disabled)
+                else:
+                    self.assertIsNone(schedule.undo_button)
                 schedule.group_filter.value = work
                 schedule.group_filter.on_select(None)
 
@@ -551,11 +589,35 @@ class DailyScheduleUiTests(unittest.TestCase):
                 self.assertEqual({key: task[key] for key in PERIOD}, PERIOD)
                 front.cloud.alg_for_redact.assert_called_once()
 
+                if phone:
+                    self.assertFalse(schedule.undo_button.disabled)
+                    schedule.undo_button.on_click(None)
+                    self.assertIs(front.screen_stack[-1], schedule_screen)
+                    self.assertEqual(schedule.entries, [])
+                    self.assertEqual(front.back.read_tasks(), [])
+                    self.assertTrue(schedule.undo_button.disabled)
+
                 schedule.back.on_click(None)
                 front.button_add_task.on_click(None)
                 self.assertEqual(selector.value, "created_date")
                 self.assertFalse(extra.expanded)
                 self.assertTrue(all(not field.value for field in fields.values()))
+
+    def test_mobile_undo_keeps_schedule_open_when_the_current_group_is_removed(self):
+        front = make_front(phone=True)
+        group_id = front.back.create_group("Работа")
+        front.current_group_id = group_id
+        front.show_groups()
+        front.open_day_schedule(group_id=group_id)
+        schedule = front.daily_schedule
+        screen = front.screen_stack[-1]
+
+        schedule.undo_button.on_click(None)
+
+        self.assertIs(front.screen_stack[-1], screen)
+        self.assertNotIn(group_id, schedule.groups)
+        self.assertEqual(schedule.group_filter.value, "")
+        self.assertTrue(schedule.undo_button.disabled)
 
     def test_native_daily_navigation_returns_to_the_opening_screen(self):
         async def navigate(phone):

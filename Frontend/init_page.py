@@ -583,8 +583,11 @@ class Front(NotesMixin, ReorderingMixin):
 
     def _refresh_undo_buttons(self):
         disabled = not self.back.can_undo()
-        for name in ('undo_btn', 'groups_undo_btn'):
-            button = getattr(self, name, None)
+        for button in (
+            getattr(self, 'undo_btn', None),
+            getattr(self, 'groups_undo_btn', None),
+            getattr(getattr(self, 'daily_schedule', None), 'undo_button', None),
+        ):
             if button is not None:
                 button.disabled = disabled
                 try:
@@ -595,23 +598,27 @@ class Front(NotesMixin, ReorderingMixin):
                 except RuntimeError:
                     pass
 
-    def undo_last_action(self, e=None):
+    def undo_last_action(self, e=None, *, refresh_schedule=None):
         if not self._guard_attachment_quota(self.back.undo_last_action)():
             return
         self.cloud.alg_for_redact()
         self._settings_screens.clear()
         self._refresh_special_task_lists()
         groups = self.back.get_groups()
-        if self.current_group_id != ALL_TASKS_GROUP_ID and not any(
+        if refresh_schedule is None and self.current_group_id != ALL_TASKS_GROUP_ID and not any(
             group['id'] == self.current_group_id for group in groups
         ):
             self.show_groups()
         else:
+            if refresh_schedule is not None:
+                self._ensure_current_group(groups)
             self._load_default_task_filter()
             self.render_daily_repeat_tasks()
             if not self.web or (self.screen_stack and self.screen_stack[-1] is self.main_cont):
                 self._update_control(self.main_cont)
         self._refresh_group_management()
+        if refresh_schedule is not None:
+            refresh_schedule()
 
     async def show_offline_start_dialog(self):
         """Показывает предупреждение при запуске без интернета."""

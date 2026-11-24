@@ -3,15 +3,17 @@
 import asyncio
 import base64
 from copy import deepcopy
+from io import BytesIO
 import mimetypes
 from pathlib import Path
 from types import SimpleNamespace
 
 import flet as ft
+from PIL import Image
 
 from Backend.attachments import (
     MAX_FILE_BYTES, MAX_TASK_BYTES, attachment_bytes, attachment_name,
-    image_preview, make_attachment,
+    edit_image_attachment, image_preview, make_attachment,
 )
 from Backend.clipboard import (
     clipboard_export_path, clipboard_image_png, copy_windows_image, desktop_clipboard_image,
@@ -121,7 +123,281 @@ def preview_source(content, *, web):
     return content
 
 
-def attachment_controls(libs, attachments, on_remove=None):
+def show_image_editor(libs, attachment, on_save):
+    page = libs.page
+    image_errors = (OSError, ValueError, SyntaxError, Image.DecompressionBombError,
+                    Image.DecompressionBombWarning, RuntimeError)
+    try:
+        content = image_preview(attachment)
+    except image_errors as error:
+        libs.open_dialog("Не удалось открыть изображение", str(error), page)
+        return
+
+    width = min(840, max(120, (page.width or 360) - 64))
+    height = min(560, max(60, (page.height or 800) - 300))
+    image = ft.Image(src="", fit=ft.BoxFit.FILL)
+    shade = ft.Colors.with_opacity(0.55, ft.Colors.BLACK)
+    masks = [ft.Container(bgcolor=shade) for _ in range(4)]
+    frame = ft.Container(border=ft.Border.all(1, ft.Colors.with_opacity(0.7, ft.Colors.WHITE)))
+    stroke = ft.BorderSide(3, ft.Colors.WHITE)
+    corners = [ft.Container(border=border) for border in (
+        ft.Border(top=stroke, left=stroke), ft.Border(top=stroke, right=stroke),
+        ft.Border(bottom=stroke, right=stroke), ft.Border(bottom=stroke, left=stroke),
+    )]
+    sides = [ft.Container(bgcolor=ft.Colors.WHITE) for _ in range(4)]
+    crop_overlay = ft.Stack([*masks, frame, *corners, *sides], width=width, height=height)
+    canvas = ft.Stack([
+        ft.Container(width=width, height=height, bgcolor=ft.Colors.BLACK),
+        image, crop_overlay,
+    ], width=width, height=height, clip_behavior=ft.ClipBehavior.HARD_EDGE)
+    status = ft.Text(color=ft.Colors.RED_400, size=libs.text_size(12), visible=False)
+    full_image = (0, 0, 1, 1)
+    turns = 0
+    crop = full_image
+    fitted_width = fitted_height = 0
+    zoom = 1.0
+    drag = None
+    dismissed = False
+
+    def place(control, left, top, right, bottom):
+        control.left, control.top = left, top
+        control.width, control.height = right - left, bottom - top
+
+    def draw_crop():
+        left, top, right, bottom = crop
+        x, y = image.left, image.top
+        left, right = x + left * image.width, x + right * image.width
+        top, bottom = y + top * image.height, y + bottom * image.height
+        place(frame, left, top, right, bottom)
+        place(masks[0], x, y, x + image.width, top)
+        place(masks[1], x, bottom, x + image.width, y + image.height)
+        place(masks[2], x, top, left, bottom)
+        place(masks[3], right, top, x + image.width, bottom)
+
+        handle_width = min(20, frame.width / 3)
+        handle_height = min(20, frame.height / 3)
+        place(corners[0], left, top, left + handle_width, top + handle_height)
+        place(corners[1], right - handle_width, top, right, top + handle_height)
+        place(corners[2], right - handle_width, bottom - handle_height, right, bottom)
+        place(corners[3], left, bottom - handle_height, left + handle_width, bottom)
+        middle_x, middle_y = (left + right) / 2, (top + bottom) / 2
+        thickness_x, thickness_y = min(3, frame.width), min(3, frame.height)
+        place(sides[0], middle_x - handle_width / 2, top, middle_x + handle_width / 2, top + thickness_y)
+        place(sides[1], right - thickness_x, middle_y - handle_height / 2, right, middle_y + handle_height / 2)
+        place(sides[2], middle_x - handle_width / 2, bottom - thickness_y, middle_x + handle_width / 2, bottom)
+        place(sides[3], left, middle_y - handle_height / 2, left + thickness_x, middle_y + handle_height / 2)
+
+    def set_view(left, top):
+        image.width, image.height = fitted_width * zoom, fitted_height * zoom
+        image.left = ((width - image.width) / 2 if image.width <= width
+                      else max(width - image.width, min(0, left)))
+        image.top = ((height - image.height) / 2 if image.height <= height
+                     else max(height - image.height, min(0, top)))
+        draw_crop()
+
+    def draw_image(png):
+        nonlocal fitted_width, fitted_height, zoom
+        with Image.open(BytesIO(png)) as preview:
+            scale = min(width / preview.width, height / preview.height)
+            fitted_width, fitted_height = preview.width * scale, preview.height * scale
+        image.src = preview_source(png, web=page.web)
+        zoom = 1.0
+        set_view(0, 0)
+
+    def near_edge(value, start, end, across, across_start, across_end):
+        hit_slop = 16
+        if across_start - hit_slop <= across <= across_end + hit_slop:
+            if start < value < end:
+                hit_slop = min(hit_slop, (end - start) / 3)
+            start_distance, end_distance = abs(value - start), abs(value - end)
+            if min(start_distance, end_distance) <= hit_slop:
+                return -1 if start_distance <= end_distance else 1
+        return 0
+
+    async def start_drag(e):
+        nonlocal drag
+        ft.context.disable_auto_update()
+        if gesture.disabled:
+            return
+        x, y = e.local_position.x, e.local_position.y
+        left, top = frame.left, frame.top
+        right, bottom = left + frame.width, top + frame.height
+        horizontal = near_edge(x, left, right, y, top, bottom)
+        vertical = near_edge(y, top, bottom, x, left, right)
+        drag = (x, y, horizontal, vertical, crop, image.left, image.top)
+
+    async def drag_to(e):
+        nonlocal crop
+        # Resizing the crop only redraws the overlay, leaving the preview and task list alone.
+        ft.context.disable_auto_update()
+        if gesture.disabled or drag is None:
+            return
+        x, y, horizontal, vertical, bounds, image_left, image_top = drag
+        dx, dy = e.local_position.x - x, e.local_position.y - y
+        if not (horizontal or vertical):
+            if zoom > 1:
+                previous_position = image.left, image.top
+                set_view(image_left + dx, image_top + dy)
+                if (image.left, image.top) != previous_position:
+                    page.update(canvas)
+            return
+
+        left, top, right, bottom = bounds
+        min_width = min(right - left, 20 / image.width)
+        min_height = min(bottom - top, 20 / image.height)
+        if horizontal < 0:
+            left = max(0, min(right - min_width, left + dx / image.width))
+        elif horizontal > 0:
+            right = min(1, max(left + min_width, right + dx / image.width))
+        if vertical < 0:
+            top = max(0, min(bottom - min_height, top + dy / image.height))
+        elif vertical > 0:
+            bottom = min(1, max(top + min_height, bottom + dy / image.height))
+        next_crop = left, top, right, bottom
+        if next_crop == crop:
+            return
+        crop = next_crop
+        draw_crop()
+
+        changed = [crop_overlay]
+        if status.visible:
+            status.visible = False
+            changed.append(status)
+        disabled = not (turns or crop != full_image)
+        if save_button.disabled != disabled:
+            save_button.disabled = disabled
+            changed.append(save_button)
+        page.update(*changed)
+
+    async def cancel_drag(_):
+        nonlocal drag
+        ft.context.disable_auto_update()
+        drag = None
+
+    async def end_drag(e):
+        await drag_to(e)
+        await cancel_drag(e)
+
+    async def scroll(e):
+        nonlocal zoom, drag
+        ft.context.disable_auto_update()
+        delta = e.scroll_delta.y
+        if gesture.disabled or not delta:
+            return
+        new_zoom = max(1.0, min(8.0, zoom * 1.2 ** max(-4, min(4, -delta / 100))))
+        if new_zoom == zoom:
+            return
+        x, y = e.local_position.x, e.local_position.y
+        ratio = new_zoom / zoom
+        zoom = new_zoom
+        drag = None
+        set_view(x - (x - image.left) * ratio, y - (y - image.top) * ratio)
+        page.update(canvas)
+
+    def set_busy(busy):
+        gesture.disabled = left_button.disabled = right_button.disabled = busy
+        reset_button.disabled = cancel_button.disabled = busy
+        save_button.disabled = busy or not (turns or crop != full_image)
+        page.update()
+
+    async def rotate(step):
+        nonlocal crop, turns, drag
+        if gesture.disabled:
+            return
+        drag = None
+        set_busy(True)
+        try:
+            next_turns = (turns + step) % 4
+            png = await asyncio.to_thread(image_preview, attachment, next_turns)
+            if dismissed:
+                return
+            left, top, right, bottom = crop
+            crop = ((1 - bottom, left, 1 - top, right) if step == 1
+                    else (top, 1 - right, bottom, 1 - left))
+            turns = next_turns
+            draw_image(png)
+            status.visible = False
+        except image_errors as error:
+            status.value, status.visible = str(error), True
+        finally:
+            if not dismissed:
+                set_busy(False)
+
+    async def rotate_left(_):
+        await rotate(-1)
+
+    async def rotate_right(_):
+        await rotate(1)
+
+    async def reset(_):
+        nonlocal crop, turns, drag
+        if gesture.disabled:
+            return
+        crop, turns, drag = full_image, 0, None
+        status.visible = False
+        draw_image(content)
+        save_button.disabled = True
+        page.update()
+
+    async def save(_):
+        if save_button.disabled:
+            return
+        set_busy(True)
+        try:
+            replacement = await asyncio.to_thread(
+                edit_image_attachment, attachment, turns, crop if crop != full_image else None,
+            )
+            if dismissed:
+                return
+            on_save(attachment, replacement)
+        except image_errors as error:
+            if dismissed:
+                return
+            status.value, status.visible = str(error), True
+            set_busy(False)
+        else:
+            page.pop_dialog()
+            page.update()
+
+    async def cancel(_):
+        if not gesture.disabled:
+            page.pop_dialog()
+
+    async def dismiss(_):
+        nonlocal dismissed
+        dismissed = True
+
+    gesture = ft.GestureDetector(
+        content=canvas, mouse_cursor=ft.MouseCursor.PRECISE,
+        on_pan_down=start_drag, on_pan_update=drag_to, on_pan_end=end_drag,
+        on_pan_cancel=cancel_drag, on_scroll=scroll,
+    )
+    left_button = ft.IconButton(ft.Icons.ROTATE_LEFT_ROUNDED, tooltip="Повернуть влево на 90°",
+                                icon_color=libs.FletIconColor, on_click=rotate_left)
+    right_button = ft.IconButton(ft.Icons.ROTATE_RIGHT_ROUNDED, tooltip="Повернуть вправо на 90°",
+                                 icon_color=libs.FletIconColor, on_click=rotate_right)
+    reset_button = ft.TextButton("Сбросить", on_click=reset)
+    cancel_button = ft.TextButton("Отмена", on_click=cancel)
+    save_button = ft.TextButton("Применить", on_click=save, disabled=True)
+    draw_image(content)
+    page.show_dialog(libs.prepare(ft.AlertDialog(
+        modal=True, on_dismiss=dismiss,
+        inset_padding=ft.Padding.symmetric(horizontal=16, vertical=16),
+        content_padding=ft.Padding.symmetric(horizontal=16, vertical=8),
+        title=libs.create_dialog_title("Редактирование изображения"),
+        content=ft.Container(width=width, content=ft.Column([
+            ft.Text("Потяните за угол или сторону рамки." if libs.phone else
+                    "Потяните за угол или сторону рамки. Колесо мыши меняет масштаб.",
+                    size=libs.text_size(12), color=libs.TxtColor),
+            ft.Container(height=height, alignment=ft.Alignment.CENTER, content=gesture),
+            ft.Row([left_button, right_button, reset_button], alignment=ft.MainAxisAlignment.CENTER),
+            status,
+        ], tight=True, spacing=4)),
+        actions=[cancel_button, save_button],
+    )))
+
+
+def attachment_controls(libs, attachments, on_remove=None, *, on_image_save=None):
     page = libs.page
     copied = ft.Text("", color=libs.TxtColor, size=libs.text_size(12), visible=False)
 
@@ -276,7 +552,13 @@ def attachment_controls(libs, attachments, on_remove=None):
     rows = []
     for attachment in attachments or []:
         buttons = []
-        if attachment.get("is_image"):
+        if attachment.get("is_image") and on_image_save is not None:
+            buttons.append(ft.IconButton(
+                icon=ft.Icons.EDIT_ROUNDED, tooltip="Редактировать изображение",
+                icon_color=libs.FletIconColor,
+                on_click=lambda _, a=attachment: show_image_editor(libs, a, on_image_save),
+            ))
+        elif attachment.get("is_image"):
             buttons.append(ft.IconButton(
                 icon=ft.Icons.VISIBILITY_OUTLINED, tooltip="Показать изображение",
                 icon_color=libs.FletIconColor,
@@ -331,7 +613,7 @@ class AttachmentEditor:
         self.attachments = deepcopy(attachments or [])
         self.error = ft.Text("", color=ft.Colors.RED_400, visible=False,
                              size=libs.text_size(12))
-        self.files = attachment_controls(libs, self.attachments, self.remove)
+        self.files = ft.Column(spacing=2, tight=True)
         self.add = ft.TextButton("Прикрепить файлы", icon=ft.Icons.ATTACH_FILE_ROUNDED,
                                  icon_color=libs.FletIconColor,
                                  style=ft.ButtonStyle(color=libs.TxtColor),
@@ -364,6 +646,7 @@ class AttachmentEditor:
         )
         self.files.controls = attachment_controls(
             self.libs, self.attachments, self.remove,
+            on_image_save=self.replace_image if self.section != "notes" else None,
         ).controls
         self.files.visible = bool(self.attachments)
 
@@ -373,12 +656,27 @@ class AttachmentEditor:
         self.refresh()
         self.libs.page.update()
 
-    def _accept(self, pending):
+    def _validate(self, attachments):
+        if sum(item["size"] for item in attachments) > MAX_TASK_BYTES:
+            raise ValueError("Общий размер вложений одной записи не должен превышать 20 МБ.")
         if self.back is not None:
             kwargs = {"group_id": self.group_id} if self.section == "notes" else {}
             self.back.validate_attachment_selection(
-                self.attachments + pending, self.task_id, self.section, **kwargs,
+                attachments, self.task_id, self.section, **kwargs,
             )
+
+    def replace_image(self, original, replacement):
+        if original not in self.attachments:
+            raise ValueError("Изображение уже было изменено или удалено.")
+        proposed = self.attachments.copy()
+        proposed[proposed.index(original)] = replacement
+        self._validate(proposed)
+        self.attachments = proposed
+        self.error.visible = False
+        self.refresh()
+
+    def _accept(self, pending):
+        self._validate(self.attachments + pending)
         self.attachments.extend(pending)
         self.refresh()
 

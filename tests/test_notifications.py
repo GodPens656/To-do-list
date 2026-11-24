@@ -126,14 +126,22 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.service._notify_desktop()
         self.service._notify_desktop()
         self.assertEqual(self.service.show_desktop_notification.call_args_list, [
-            call("To-do", "Не забывайте:\nПозвонить\nв банк"),
-            call("To-do", "Не забывайте:\nКупить молоко"),
+            call("To-do", "Позвонить\nв банк. Не забывайте"),
+            call("To-do", "Купить молоко. Не забывайте"),
         ] * 2)
         self.data["tasks"][0]["reminder"] = False
         self.data["tasks"][1]["name"] = "Купить хлеб"
-        self.assertEqual(self.bodies(), ["Не забывайте:\nКупить хлеб"])
+        self.assertEqual(self.bodies(), ["Купить хлеб. Не забывайте"])
         self.data["tasks"][1]["status"] = True
         self.assertEqual(self.bodies(), [NotificationService.BODY])
+
+    def test_task_reminder_starts_a_new_line_after_names_longer_than_50_characters(self):
+        self.add_task(name="а" * 48 + "{N}б", reminder=True)
+        self.add_task(name="в" * 51, reminder=True)
+        self.assertEqual(self.bodies(), [
+            "а" * 48 + "\nб. Не забывайте",
+            "в" * 51 + ".\nНе забывайте",
+        ])
 
     async def test_general_reminder_reaches_both_native_channels_with_legacy_tasks(self):
         self.settings.update(notification_important_enabled=False, notification_deadline_enabled=False)
@@ -167,13 +175,16 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.service.show_desktop_notification.assert_not_called()
 
     def test_windows_balloon_fits_long_tasks_with_emoji(self):
-        body = "Не забывайте:\n" + "а" * 239 + "📆" * 100
+        name = "а" * 239 + "📆" * 100
+        self.add_task(name=name, reminder=True)
+        body, = self.bodies()
         with patch("Backend.notifications.sys.platform", "win32"), \
                 patch("Backend.notifications.plyer_notification") as notifier:
             NotificationService.show_desktop_notification(self.service, "To-do", body)
         actual = notifier.notify.call_args.kwargs["message"]
-        self.assertTrue(actual.endswith("…"))
-        self.assertTrue(body.startswith(actual[:-1]))
+        suffix = "…\nНе забывайте"
+        self.assertTrue(actual.endswith(suffix))
+        self.assertTrue(name.startswith(actual.removesuffix(suffix)))
         self.assertLessEqual(len(actual.encode("utf-16-le")), 510)
 
     def prepare_android(self, count=2):
@@ -210,7 +221,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.add_task(name="Позвонить", reminder=True)
         await self.service.refresh_android_schedule()
         self.assertEqual(self.service._schedule_android_notification.call_args.args[3],
-                         "Не забывайте:\nПозвонить")
+                         "Позвонить. Не забывайте")
         self.service._schedule_android_notification.reset_mock()
         self.data["tasks"][0]["status"] = True
         await self.service.refresh_android_schedule()
@@ -235,8 +246,8 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             self.data["tasks"][0]["name"] = "Новый текст"
             await self.service.refresh_android_schedule()
         self.assertEqual(self.service._schedule_android_notification.call_args_list, [
-            call(100000, 300, "To-do", "Не забывайте:\nНовый текст"),
-            call(100001, 1200, "To-do", "Не забывайте:\nНовый текст"),
+            call(100000, 300, "To-do", "Новый текст. Не забывайте"),
+            call(100001, 1200, "To-do", "Новый текст. Не забывайте"),
         ])
 
     def test_data_changes_refresh_android_and_web_stays_disabled(self):
@@ -301,7 +312,7 @@ class TaskReminderFormTests(unittest.TestCase):
         front.check_and_add_repeat_task()
         front.check_and_add_postponed_task()
         self.assertEqual(service._notification_bodies({}, NOW),
-                         ["Не забывайте:\nПовтор", "Не забывайте:\nОтложенное"])
+                         ["Повтор. Не забывайте", "Отложенное. Не забывайте"])
 
 
 class NotificationSettingsTests(unittest.TestCase):

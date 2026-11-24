@@ -218,6 +218,103 @@ class AttachmentTests(unittest.TestCase):
                 front.button_add_task.on_click(None)
                 self.assertFalse(editor_on_screen(front).controls[1].visible)
 
+    def test_image_editor_saves_cropped_rotated_pixels_with_the_task(self):
+        for phone in (False, True):
+            with self.subTest(phone=phone):
+                front = make_front(phone=phone)
+                front.page.services = []
+                front._set_screen(front.main_cont, reset=True)
+                front.button_add_task.on_click(None)
+                editor = editor_on_screen(front).data
+                content = BytesIO()
+                original = Image.new("RGB", (120, 80), "blue")
+                original.paste("red", (0, 0, 60, 40))
+                original.save(content, "PNG")
+                attachment = make_attachment("Фото.png", content.getvalue())
+                editor._accept([attachment])
+
+                def open_editor():
+                    button = editor.files.controls[0].controls[-1].controls[0]
+                    self.assertEqual(button.icon, ft.Icons.EDIT_ROUNDED)
+                    button.on_click(None)
+                    return front.page.show_dialog.call_args.args[0]
+
+                async def change_image(dialog):
+                    _, canvas, toolbar, _ = dialog.content.content.controls
+                    gesture = canvas.content
+                    image, overlay = gesture.content.controls[1:]
+                    frame = overlay.controls[4]
+                    self.assertTrue(frame.visible)
+                    for field in ("left", "top", "width", "height"):
+                        self.assertAlmostEqual(getattr(frame, field), getattr(image, field))
+                    self.assertTrue(dialog.actions[1].disabled)
+
+                    center = ft.Offset(image.left + image.width / 2, image.top + image.height / 2)
+                    original_width = image.width
+                    await gesture.on_scroll(SimpleNamespace(local_position=center, scroll_delta=ft.Offset(0, -100)))
+                    front.page.update.assert_called_with(gesture.content)
+                    self.assertAlmostEqual(image.width, original_width * 1.2)
+                    self.assertAlmostEqual(image.left + image.width / 2, center.x)
+                    self.assertTrue(dialog.actions[1].disabled)
+                    await gesture.on_scroll(SimpleNamespace(local_position=center, scroll_delta=ft.Offset(0, 100)))
+                    self.assertAlmostEqual(image.width, original_width)
+
+                    await gesture.on_pan_down(SimpleNamespace(local_position=ft.Offset(
+                        frame.left + frame.width, frame.top + frame.height,
+                    )))
+                    await gesture.on_pan_end(SimpleNamespace(local_position=center))
+                    front.page.update.assert_called_with(overlay, dialog.actions[1])
+                    self.assertAlmostEqual(frame.width, image.width / 2)
+                    self.assertAlmostEqual(frame.height, image.height / 2)
+
+                    await gesture.on_scroll(SimpleNamespace(local_position=center, scroll_delta=ft.Offset(0, -100)))
+                    self.assertAlmostEqual(frame.width, image.width / 2)
+                    bottom_handle = ft.Offset(frame.left + frame.width / 2, frame.top + frame.height)
+                    await gesture.on_pan_down(SimpleNamespace(local_position=bottom_handle))
+                    await gesture.on_pan_update(SimpleNamespace(local_position=ft.Offset(
+                        bottom_handle.x, bottom_handle.y + image.height / 4,
+                    )))
+                    front.page.update.assert_called_with(overlay)
+                    self.assertAlmostEqual(frame.width, image.width / 2)
+                    self.assertAlmostEqual(frame.height, image.height * 0.75)
+                    updates = front.page.update.call_count
+                    await gesture.on_pan_update(SimpleNamespace(local_position=ft.Offset(
+                        bottom_handle.x, bottom_handle.y + image.height / 4,
+                    )))
+                    self.assertEqual(front.page.update.call_count, updates)
+                    await gesture.on_pan_end(SimpleNamespace(local_position=bottom_handle))
+                    await toolbar.controls[1].on_click(None)
+                    self.assertAlmostEqual(frame.left - image.left, image.width / 2)
+
+                dialog = open_editor()
+                asyncio.run(change_image(dialog))
+                asyncio.run(dialog.actions[0].on_click(None))
+                self.assertEqual(editor.values(), [attachment])
+
+                dialog = open_editor()
+                asyncio.run(change_image(dialog))
+                asyncio.run(dialog.actions[1].on_click(None))
+                front.entry_task.value = "Дело с фото"
+                front.create_task.on_click(None)
+                task = front.back.read_tasks()[0]
+                saved = front.back.get_task(task["id"])["attachments"][0]
+                self.assertEqual(saved["id"], attachment["id"])
+                with Image.open(BytesIO(attachment_bytes(saved))) as edited:
+                    self.assertEqual(edited.size, (40, 60))
+                    self.assertEqual(edited.getextrema(), ((255, 255), (0, 0), (0, 0)))
+
+                card = next(c for c in front.tasks_cont.content.controls if c.key == task["id"])
+                task_menu(card).items[0].on_click(None)
+                editor = editor_on_screen(front).data
+                dialog = open_editor()
+                toolbar = dialog.content.content.controls[2]
+                asyncio.run(toolbar.controls[0].on_click(None))
+                asyncio.run(dialog.actions[1].on_click(None))
+                front.libs.entry_task.on_submit(None)
+                saved = front.back.get_task(task["id"])["attachments"][0]
+                with Image.open(BytesIO(attachment_bytes(saved))) as edited:
+                    self.assertEqual(edited.size, (60, 40))
+
     def test_preview_and_download_actions_match_file_type(self):
         front = make_front()
         front.page.services = []

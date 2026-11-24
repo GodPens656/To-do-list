@@ -3,6 +3,7 @@
 import base64
 import binascii
 from io import BytesIO
+from pathlib import PurePath
 import uuid
 
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -84,10 +85,79 @@ def attachment_bytes(attachment):
 def image_preview(attachment, quarter_turns=0):
     """Render even TIFFs as a bounded PNG; downloads retain the original bytes."""
     with Image.open(BytesIO(attachment_bytes(attachment))) as img:
-        img = ImageOps.exif_transpose(img)
-        if quarter_turns % 4:
-            img = img.rotate(-90 * (quarter_turns % 4), expand=True)
+        img = _orient_image(img, quarter_turns)
         img.thumbnail((1600, 1600))
         preview = BytesIO()
         img.convert("RGBA").save(preview, format="PNG")
         return preview.getvalue()
+
+
+def _orient_image(image, quarter_turns):
+    image = ImageOps.exif_transpose(image)
+    if quarter_turns % 4:
+        image = image.rotate(-90 * (quarter_turns % 4), expand=True)
+    return image
+
+
+def edit_image_attachment(attachment, quarter_turns=0, crop=None):
+    """Transform the original pixels; crop coordinates are relative to the rotated image."""
+    if not quarter_turns % 4 and crop is None:
+        return attachment
+
+    def transform(frame):
+        frame = _orient_image(frame, quarter_turns)
+        if crop is None:
+            return frame
+        left, top, right, bottom = crop
+        if not (0 <= left < right <= 1 and 0 <= top < bottom <= 1):
+            raise ValueError("Выберите область для обрезки.")
+        width, height = frame.size
+        x = min(width - 1, round(left * width))
+        y = min(height - 1, round(top * height))
+        return frame.crop((x, y, max(x + 1, round(right * width)),
+                           max(y + 1, round(bottom * height))))
+
+    name = attachment_name(attachment.get("name"))
+    output = BytesIO()
+    with Image.open(BytesIO(attachment_bytes(attachment))) as source:
+        fmt = source.format
+        frames = getattr(source, "n_frames", 1)
+        if frames > 1:
+            images, durations = [], []
+            loop = source.info.get("loop", 1)
+            if fmt == "GIF" and source.info.get("loop"):
+                loop += 1  # GIF counts repeats; APNG counts total plays.
+            default_image = source.info.get("default_image", False)
+            pixels = 0
+            for index in range(frames):
+                source.seek(index)
+                pixels += source.width * source.height
+                if Image.MAX_IMAGE_PIXELS and pixels > Image.MAX_IMAGE_PIXELS:
+                    raise ValueError("Слишком много пикселей для редактирования изображения.")
+                images.append(transform(source).convert("RGBA"))
+                if not (default_image and index == 0):
+                    durations.append(source.info.get("duration", 100))
+            if fmt == "TIFF":
+                images[0].save(output, fmt, save_all=True, append_images=images[1:],
+                               compression="tiff_deflate")
+            else:
+                name = PurePath(name).stem + ".png"
+                images[0].save(output, "PNG", save_all=True, append_images=images[1:],
+                               duration=durations, loop=loop, default_image=default_image)
+        else:
+            result = transform(source)
+            options = {}
+            if fmt == "JPEG":
+                options = {"quality": 95}
+                result = result.convert("RGB")
+            elif fmt == "WEBP":
+                options = {"lossless": True}
+            elif fmt == "TIFF":
+                options = {"compression": "tiff_deflate"}
+            elif fmt != "PNG":
+                fmt = "PNG"
+                result = result.convert("RGBA")
+                name = PurePath(name).stem + ".png"
+            result.save(output, fmt, **options)
+
+    return {**make_attachment(name, output.getvalue()), "id": attachment["id"]}

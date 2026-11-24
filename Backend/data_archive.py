@@ -35,7 +35,8 @@ def _validate_records(data):
         collections.append(notes)
     for records in collections:
         for item in records:
-            for field in ("id", "name", "text", "group", "created_date", "deadline"):
+            for field in ("id", "name", "text", "group", "created_date", "deadline",
+                          "execution_start", "execution_end"):
                 if field in item and not isinstance(item[field], str):
                     raise ValueError("В архиве некорректная запись.")
             attachments = item.get("attachments") or []

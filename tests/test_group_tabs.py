@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import flet as ft
 
 from Frontend.main import ALL_TASKS_GROUP_ID
+from test_glass import walk_controls
 from test_ui_state import make_front
 
 
@@ -55,6 +56,23 @@ class GroupTabsTests(unittest.TestCase):
                 self.assertFalse(front.filter_btn.visible)
                 self.assertFalse(front.empty_state.visible)
                 self.assertEqual(front.screen_stack, [front.main_cont])
+
+    def test_desktop_group_icon_matches_the_selected_label_color(self):
+        front = make_front(dark=True)
+        group_id = front.back.create_group("Работа")
+        front.show_groups()
+        front.libs.prepare(front.main_cont)
+        tab = next(tab for tab in front.group_tab_bar.tabs if tab.data == group_id)
+        icon = next(control for control in walk_controls(tab.label)
+                    if isinstance(control, ft.Icon) and control.icon == ft.Icons.CHECKLIST_ROUNDED)
+        self.assertIsNone(icon.color)
+
+        self.select(front, group_id)
+        self.assertEqual(icon.color, front.group_tab_bar.label_color)
+        self.assertEqual(icon.color, "#161616")
+
+        self.select(front, ALL_TASKS_GROUP_ID)
+        self.assertIsNone(icon.color)
 
     def test_add_button_creates_and_selects_group_and_cancel_keeps_selection(self):
         front = make_front()

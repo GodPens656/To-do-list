@@ -1,13 +1,16 @@
-"""Build an APK with the FileProvider required by Flet's image clipboard.
+"""Build the Android app with its local Flet extensions.
 
 All build arguments are forwarded to ``flet build apk``. To repair an existing
 Flutter project without building, use ``--patch-only path/to/flutter``.
 """
 
 import argparse
+import os
 from pathlib import Path
 import re
+import shutil
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 
 
@@ -15,6 +18,9 @@ ANDROID = "http://schemas.android.com/apk/res/android"
 AUTHORITY = "${applicationId}.provider"
 FILE_PROVIDER = "androidx.core.content.FileProvider"
 PATHS_META_DATA = "android.support.FILE_PROVIDER_PATHS"
+PROJECT_ROOT = Path(__file__).resolve().parent
+NOTIFICATION_PLUGIN = "flet_local_notifications"
+NOTIFICATION_RECEIVER = "com.dexterous.flutterlocalnotifications.ScheduledNotification"
 
 
 def _android(name):
@@ -90,6 +96,56 @@ def configure_clipboard_provider(flutter_project):
     return manifest
 
 
+def configure_notification_delivery(manifest):
+    tree = _read_xml(manifest)
+    before = ET.tostring(tree.getroot())
+    application = tree.getroot().find("application")
+    for name in (NOTIFICATION_RECEIVER + "Receiver", NOTIFICATION_RECEIVER + "BootReceiver"):
+        receiver = next((item for item in application.findall("receiver")
+                         if item.get(_android("name")) == name), None)
+        if receiver is None:
+            receiver = ET.SubElement(application, "receiver", {
+                _android("name"): name, _android("exported"): "false",
+            })
+        if name.endswith("BootReceiver") and receiver.find("intent-filter") is None:
+            intent_filter = ET.SubElement(receiver, "intent-filter")
+            for action in (
+                "android.intent.action.BOOT_COMPLETED",
+                "android.intent.action.MY_PACKAGE_REPLACED",
+                "android.intent.action.QUICKBOOT_POWERON",
+                "com.htc.intent.action.QUICKBOOT_POWERON",
+            ):
+                ET.SubElement(intent_filter, "action", {_android("name"): action})
+    _write_if_changed(tree, manifest, before)
+
+    gradle = manifest.parents[2] / "build.gradle.kts"
+    original = gradle.read_text(encoding="utf-8")
+    updated = original
+    if "isCoreLibraryDesugaringEnabled" not in updated:
+        updated, count = re.subn(r"(?m)^([ \t]*)compileOptions \{[ \t]*$",
+                                 r"\g<0>\n\1    isCoreLibraryDesugaringEnabled = true", updated, count=1)
+        if not count:
+            raise ValueError(f"Не найден блок compileOptions в {gradle}")
+    if 'coreLibraryDesugaring(' not in updated:
+        updated += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+    if updated != original:
+        gradle.write_text(updated, encoding="utf-8")
+
+
+def stage_android_project(destination, module_name):
+    app = destination / "app"
+    app.mkdir()
+    shutil.copy2(PROJECT_ROOT / "android/pyproject.toml", destination / "pyproject.toml")
+    shutil.copy2(PROJECT_ROOT / f"{Path(module_name or 'main').stem}.py", app)
+    if (PROJECT_ROOT / "secret.py").is_file():
+        shutil.copy2(PROJECT_ROOT / "secret.py", app)
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+    for name in ("Backend", "Frontend", "assets"):
+        shutil.copytree(PROJECT_ROOT / name, app / name, ignore=ignore)
+    shutil.copytree(PROJECT_ROOT / "src" / NOTIFICATION_PLUGIN, app / NOTIFICATION_PLUGIN, ignore=ignore)
+    shutil.copy2(app / "assets/dnevnik.png", app / "assets/icon.png")
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__, add_help=False)
@@ -107,15 +163,55 @@ def main(argv=None):
         parser.error(f"Не найден Flet CLI: {error}. Установите flet-cli==0.82.0.")
 
     class AndroidBuildCommand(Command):
+        def register_flutter_extensions(self):
+            if output is not None:
+                plugin = PROJECT_ROOT / "src/flutter" / NOTIFICATION_PLUGIN
+                shutil.copytree(plugin, self.flutter_packages_temp_dir / NOTIFICATION_PLUGIN,
+                                ignore=shutil.ignore_patterns(".dart_tool", "build", "test"))
+            super().register_flutter_extensions()
+
         def run_flutter(self):
-            # Flet can regenerate the manifest twice. Apply the repair after
-            # both passes and before Gradle merges/compiles the Android files.
-            configure_clipboard_provider(self.flutter_dir)
+            manifest = configure_clipboard_provider(self.flutter_dir)
+            if output is not None:
+                configure_notification_delivery(manifest)
+                # A persistent Gradle daemon can keep generated JARs locked on Windows.
+                if os.name == "nt":
+                    properties = self.flutter_dir / "android/gradle.properties"
+                    with properties.open("a", encoding="utf-8") as file:
+                        file.write("\norg.gradle.daemon=false\n")
             super().run_flutter()
+
+        def copy_build_output(self):
+            super().copy_build_output()
+            if output is not None:
+                output.mkdir(parents=True, exist_ok=True)
+                for artifact in self.out_dir.iterdir():
+                    if artifact.is_file():
+                        shutil.copy2(artifact, output)
+                self.rel_out_dir = str(output)
 
     build_parser = argparse.ArgumentParser(description=__doc__)
     command = AndroidBuildCommand(build_parser)
-    command.handle(build_parser.parse_args(["apk", *build_args]))
+    parsed = build_parser.parse_args(["apk", *build_args])
+    output = None
+    if Path(parsed.python_app_path).resolve() != PROJECT_ROOT or parsed.show_platform_matrix:
+        command.handle(parsed)
+        return
+
+    from Backend.version import APP_VERSION
+
+    output = Path(parsed.output_dir or PROJECT_ROOT / "build/apk").resolve()
+    parsed.output_dir = None  # Flet may replace its own temporary output directory.
+    parsed.build_version = parsed.build_version or APP_VERSION
+    if parsed.android_signing_key_store:
+        parsed.android_signing_key_store = str(Path(parsed.android_signing_key_store).resolve())
+    temp_root = Path(tempfile.gettempdir()).resolve()
+    if os.name == "nt" and not str(temp_root).isascii():
+        parser.error("Сборке Flutter нужен временный каталог с ASCII-путём. Укажите такой путь в TEMP.")
+    with tempfile.TemporaryDirectory(prefix="todo-android-", dir=temp_root) as working:
+        stage_android_project(Path(working), parsed.module_name)
+        parsed.python_app_path = working
+        command.handle(parsed)
 
 
 if __name__ == "__main__":

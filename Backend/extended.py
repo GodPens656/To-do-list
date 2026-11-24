@@ -534,6 +534,8 @@ class Backend2:
             "priority_asc",
             "deadline_desc",
             "deadline_asc",
+            "execution_period_asc",
+            "execution_period_desc",
         }
         return value if value in valid_values else "disabled"
 
@@ -759,6 +761,8 @@ class Backend2:
             "deadline_days": metadata.get("deadline_days") or "",
             "priority": metadata.get("priority") or "Неважно",
             "info_type": metadata.get("info_type") or "created_date",
+            "execution_start": metadata.get("execution_start") or "",
+            "execution_end": metadata.get("execution_end") or "",
             "attachments": deepcopy(metadata.get("attachments") or []),
         })
         self._save(data)
@@ -792,7 +796,8 @@ class Backend2:
         except (TypeError, ValueError):
             # Совместимость со старыми шаблонами, где хранилась готовая дата.
             return item.get("deadline") or ""
-        return (generated_date + timedelta(days=days)).strftime("%d-%m-%Y")
+        ordinal = generated_date.toordinal() + days
+        return date.fromordinal(ordinal).strftime("%d-%m-%Y") if ordinal <= date.max.toordinal() else ""
 
     def _is_repeat_due(self, repeat_type, repeat_value, last_date_str):
         """Определяет, нужно ли сегодня добавить повторяющееся дело"""
@@ -842,7 +847,10 @@ class Backend2:
                     "deadline_days": item.get("deadline_days") or "",
                     "priority": item.get("priority") or "Неважно",
                     "info_type": item.get("info_type") or "created_date",
+                    "execution_start": item.get("execution_start") or "",
+                    "execution_end": item.get("execution_end") or "",
                     "attachments": deepcopy(item.get("attachments") or []),
+                    "schedule_origin": {"kind": "repeat", "date": today_str, "template_id": item["id"]},
                 }
                 itog.append((str(item.get("name", "")).replace('{N}', '\n'), group_id, metadata))
                 item["last_date"] = today_str
@@ -851,7 +859,7 @@ class Backend2:
         self.cloud.alg_for_redact()
         return itog, today_str
 
-    def read_schedule(self, start, end, group_id=None):
+    def read_schedule(self, start, end, group_id=None, *, today=None):
         """Read a calendar snapshot; viewing it never generates real tasks."""
         data = self._load()
         for item in data["repeat_tasks"]:
@@ -860,7 +868,7 @@ class Backend2:
                     item.get("repeat_type", "day"), item.get("repeat_value", 1),
                 )
         return build_schedule(
-            data, start, end, local_today(self.web, self.page),
+            data, start, end, today or local_today(self.web, self.page),
             self._generated_deadline, group_id,
         )
 
@@ -889,6 +897,8 @@ class Backend2:
                 "deadline_days": item.get("deadline_days") or "",
                 "priority": item.get("priority") or "Неважно",
                 "info_type": item.get("info_type") or "created_date",
+                "execution_start": item.get("execution_start") or "",
+                "execution_end": item.get("execution_end") or "",
                 "attachments": deepcopy(item.get("attachments") or []),
                 "disabled": bool(item.get("disabled", False)),
             }
@@ -971,6 +981,8 @@ class Backend2:
             "deadline_days": metadata.get("deadline_days") or "",
             "priority": metadata.get("priority") or "Неважно",
             "info_type": metadata.get("info_type") or "created_date",
+            "execution_start": metadata.get("execution_start") or "",
+            "execution_end": metadata.get("execution_end") or "",
             "attachments": deepcopy(metadata.get("attachments") or []),
         })
         self._save(data)
@@ -997,6 +1009,8 @@ class Backend2:
                 "deadline_days": item.get("deadline_days") or "",
                 "priority": item.get("priority") or "Неважно",
                 "info_type": item.get("info_type") or "created_date",
+                "execution_start": item.get("execution_start") or "",
+                "execution_end": item.get("execution_end") or "",
                 "attachments": deepcopy(item.get("attachments") or []),
             }
             itog.append((task_text, item.get("date", ""), item.get("group", "default") or "default", item.get("id"), metadata))
@@ -1066,7 +1080,13 @@ class Backend2:
                     "deadline_days": item.get("deadline_days") or "",
                     "priority": item.get("priority") or "Неважно",
                     "info_type": item.get("info_type") or "created_date",
+                    "execution_start": item.get("execution_start") or "",
+                    "execution_end": item.get("execution_end") or "",
                     "attachments": deepcopy(item.get("attachments") or []),
+                    "schedule_origin": {
+                        "kind": "postponed", "date": parsed_date.strftime("%d-%m-%Y"),
+                        "template_id": item.get("id", ""),
+                    },
                 }
                 ready_tasks.append((name.replace('{N}', '\n'), planned_date, item.get("group", "default") or "default", metadata))
             else:

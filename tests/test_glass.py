@@ -238,7 +238,8 @@ class MobileGlassTests(unittest.TestCase):
         self.assertEqual(toolbar.gradient, glass_gradient(theme, mobile=True, toolbar=True))
         for surface in glass_surfaces:
             if surface is not toolbar:
-                self.assertEqual(surface.gradient, glass_gradient(theme, mobile=True))
+                task_card = getattr(surface, "_nd_glass_card", None) == "task"
+                self.assertEqual(surface.gradient, glass_gradient(theme, mobile=True, task_card=task_card))
             self.assertIsNone(surface.bgcolor)
         self.assertEqual([c for c in surfaces if c.shadow is not None], [toolbar])
         highlights = [c for c in surfaces if c.foreground_decoration is not None]

@@ -112,6 +112,9 @@ class AchievementsView:
             *[self._award(award) for award in self.progress["awards"] if award["kind"] == "tasks"],
             self._text("За дни подряд", bold=True),
             *[self._award(award) for award in self.progress["awards"] if award["kind"] == "streak"],
+            self._text("За карточки подряд в игре при загрузке", bold=True),
+            self._text(f"Лучшая серия: {self.progress['best_card_streak']}", muted=True),
+            *[self._award(award) for award in self.progress["awards"] if award["kind"] == "cards"],
             self._text(
                 "День засчитывается по вашему местному времени. Пропуск дня обнуляет "
                 "текущую серию, а рекорд сохраняется. Снятие галочки отменяет начисление "
@@ -150,7 +153,7 @@ class AchievementsView:
             modal=True,
             title=self.libs.create_dialog_title("Сбросить достижения?"),
             content=ft.Text(
-                "Баллы, награды, серия дней и рекорд будут обнулены. "
+                "Баллы, награды, серия дней и рекорды будут обнулены. "
                 "Дела и отметки выполнения сохранятся. Сброс нельзя отменить.",
                 width=400,
             ),

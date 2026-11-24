@@ -8,7 +8,9 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from build_android import ANDROID, AUTHORITY, configure_clipboard_provider, main
+from build_android import (
+    ANDROID, AUTHORITY, configure_clipboard_provider, configure_notification_delivery, main,
+)
 
 
 A = f"{{{ANDROID}}}"
@@ -123,6 +125,7 @@ class AndroidClipboardBuildTests(unittest.TestCase):
         class FletBuildStub:
             def __init__(self, parser):
                 parser.add_argument("target")
+                parser.add_argument("python_app_path", nargs="?", default=str(test.project))
                 parser.add_argument("--org")
                 parser.add_argument("--project")
 
@@ -141,6 +144,20 @@ class AndroidClipboardBuildTests(unittest.TestCase):
         with patch.dict(sys.modules, {build.__name__: build}):
             main(["--org", "com.GodPens", "--project", "to_do"])
         self.assertEqual(calls, [("apk", "com.GodPens", "to_do"), "flutter build"])
+
+    def test_notification_delivery_adds_receivers_and_desugaring_once(self):
+        self.write_manifest()
+        gradle = self.android_main.parents[1] / "build.gradle.kts"
+        gradle.write_text('android {\n    compileOptions {\n    }\n}\n', encoding="utf-8")
+        configure_notification_delivery(self.manifest)
+        files = (self.manifest, gradle)
+        originals = [file.read_bytes() for file in files]
+        configure_notification_delivery(self.manifest)
+        self.assertEqual([file.read_bytes() for file in files], originals)
+        receivers = ET.parse(self.manifest).findall("application/receiver")
+        self.assertEqual(len(receivers), 2)
+        self.assertTrue(all(item.get(A + "exported") == "false" for item in receivers))
+        self.assertIn("isCoreLibraryDesugaringEnabled = true", gradle.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

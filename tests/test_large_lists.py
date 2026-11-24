@@ -77,16 +77,13 @@ class LargeListTests(unittest.TestCase):
         with patch("Frontend.schedule.local_today", return_value=TODAY), \
              patch("Backend.extended.local_today", return_value=TODAY):
             schedule = TaskSchedule(front)
-        cards = [control for row in schedule.grid.controls[1:] for cell in row.controls
-                 for control in cell.content.controls if hasattr(control.data, "kind")]
+        cards = [control for control in schedule.day_listing.controls if hasattr(control.data, "kind")]
         self.assertGreater(sum(map(len, schedule.entries.values())), 7500)
-        self.assertLessEqual(len(cards), 42 * schedule.DAY_PREVIEW_LIMIT)
+        self.assertEqual(len(cards), schedule.DAY_PAGE_SIZE)
         self.assertEqual(len(schedule.entries[TODAY]), 250)
         self.assertIn("8000", schedule.summary.value)  # 31 * 250 repeats + 250 postponed
-        cell = next(cell for row in schedule.grid.controls[1:] for cell in row.controls
-                    if cell.data == TODAY)
-        more = next(control for control in cell.content.controls if isinstance(control, ft.TextButton))
-        self.assertEqual(more.content, "Ещё 247")
+        more = next(control for control in schedule.day_listing.controls if isinstance(control, ft.TextButton))
+        self.assertEqual(more.content, "Все дела за день (250)")
         more.on_click(None)
         dialog = front.page.show_dialog.call_args.args[0]
         self.assertIn("29.10.2026", dialog.title.value)

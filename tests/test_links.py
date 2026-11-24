@@ -144,7 +144,7 @@ class RecordLinkTests(unittest.TestCase):
                          ["https://example.org/later"])
         front.close_page()
         front.open_settings()
-        front.open_schedule()
+        front.open_month_schedule()
         entry = next(e for entries in front.task_schedule.entries.values() for e in entries
                      if e.name.endswith("/repeat"))
         self.assertEqual(links(front.task_schedule.entry_card(entry))[0].url.url,

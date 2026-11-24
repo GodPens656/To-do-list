@@ -13,6 +13,7 @@ import flet as ft
 
 from Frontend.loading import LoadingScreen
 from Frontend.theme import THEME_STYLES, THEME_EFFECTS, get_theme_colors
+from test_glass import walk_controls
 from test_ui_state import make_front
 
 
@@ -28,12 +29,14 @@ class LoadingGameTests(unittest.IsolatedAsyncioTestCase):
         # Includes the Event.wait tasks created by wait_for().
         self.assertEqual(asyncio.all_tasks(), {asyncio.current_task()})
 
-    def game(self):
+    def game(self, **kwargs):
         libs = SimpleNamespace(
             colors=get_theme_colors("chatgpt-light"), text_size=lambda size: size,
+            icon_theme="light",
             host=lambda **kwargs: ft.Container(**kwargs),
+            create_style_button=lambda label: ft.Button(content=label),
         )
-        game = LoadingScreen(libs)
+        game = LoadingScreen(libs, **kwargs)
         game._game.update = Mock()
         self.games.append(game)
         return game
@@ -69,7 +72,8 @@ class LoadingGameTests(unittest.IsolatedAsyncioTestCase):
             cards[0].checkbox.on_change(None), cards[1].control.on_click(None),
         )
         self.assertEqual(game.score, 2)
-        self.assertEqual(game._score_text.value, "Поймано: 2")
+        self.assertEqual(game.streak, 2)
+        self.assertEqual([span.text for span in game._score_text.spans], ["Подряд: 2 · ", "Ошибок: 0"])
         self.assertTrue(cards[0].checkbox.value)
         self.assertLess(cards[0].control.opacity, 1)
         self.assertLess(cards[0].control.scale, 1)
@@ -78,8 +82,130 @@ class LoadingGameTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(game._cards), 3)
         await cards[0].control.on_click(None)
         self.assertEqual(game.score, 2)
+        self.assertEqual(game.streak, 2)
 
-    async def test_unpressed_cards_expire_without_penalty_or_overlap(self):
+    async def test_miss_breaks_streak_before_click_even_if_expiry_timer_has_not_run(self):
+        record_catch = Mock(return_value=True)
+        game = self.game(on_exit=AsyncMock(), on_catch=record_catch)
+        game._replace_expired(monotonic())
+        first, missed, last = list(game._cards.values())
+        await first.control.on_click(None)
+        missed.expires = monotonic() - 1
+        await missed.control.on_click(None)
+        self.assertEqual(game.streak, 0)
+        self.assertEqual(game.score, 1)
+        self.assertEqual([span.text for span in game._score_text.spans],
+                         ["Подряд: 0 · ", "Ошибок: 1"])
+        record_catch.assert_called_once_with(1)
+
+        await last.control.on_click(None)
+        self.assertEqual(game.streak, 1)
+        self.assertEqual(game.score, 2)
+        self.assertEqual([call.args[0] for call in record_catch.call_args_list], [1, 1])
+
+        for card in game._cards.values():
+            card.expires = monotonic() - 1
+        game._replace_expired(monotonic())
+        self.assertEqual(game.streak, 0)
+        self.assertEqual(game.score, 2)
+        self.assertEqual(game._score_text.spans[1].text, "Ошибок: 2")
+
+    async def test_standalone_third_empty_click_starts_a_new_round(self):
+        game = self.game(on_exit=AsyncMock())
+        game._random.uniform = Mock(return_value=4.0)
+        with patch("Frontend.loading.monotonic", return_value=10.0):
+            game.score = 50
+            await self.start(game)
+            caught, old, _ = game._cards.values()
+            self.assertEqual(old.expires, 12.0)
+            self.assertEqual(game._score_text.spans[1].style.color, "#AD4500")
+            await game._field.on_click(None)
+            self.assertEqual(game._score_text.spans[1].text, "Ошибок: 1")
+            await caught.checkbox.on_change(None)
+            await game._field.on_click(None)
+            self.assertEqual(game._score_text.spans[1].text, "Ошибок: 2")
+            self.assertEqual((game.score, game.streak), (51, 1))
+
+            await game._field.on_click(None)
+            self.assertEqual([span.text for span in game._score_text.spans],
+                             ["Подряд: 0 · ", "Ошибок: 0"])
+            self.assertEqual((game.score, game.streak), (0, 0))
+            self.assertEqual(len(game._cards), game.CARD_COUNT)
+            self.assertTrue(all(card.expires == 14.0 for card in game._cards.values()))
+            await old.control.on_click(None)
+            self.assertEqual(game.score, 0)
+
+            new_card = next(iter(game._cards.values()))
+            await new_card.control.on_click(None)
+            await game._field.on_click(None)
+            self.assertEqual(game.score, 1)
+
+    async def test_standalone_expiry_timer_starts_a_new_round_without_clicks(self):
+        game = self.game(on_exit=AsyncMock())
+        game.score = 50
+        await self.start(game)
+        old = list(game._cards.values())
+        refreshed = asyncio.Event()
+        game._game.update.side_effect = refreshed.set
+        expiry = monotonic() + 0.01
+        for card in old:
+            card.expires = expiry
+        game._wake.set()
+        await asyncio.wait_for(refreshed.wait(), timeout=1)
+
+        self.assertEqual((game.score, game.streak, game._errors), (0, 0, 0))
+        self.assertEqual(game._score_text.spans[1].text, "Ошибок: 0")
+        self.assertEqual(len(game._cards), game.CARD_COUNT)
+        self.assertTrue(all(card not in old for card in game._cards.values()))
+
+    async def test_standalone_combines_empty_clicks_and_expirations_for_reset(self):
+        for empty_click_first in (True, False):
+            with self.subTest(empty_click_first=empty_click_first):
+                game = self.game(on_exit=AsyncMock())
+                game._random.uniform = Mock(return_value=4.0)
+                with patch("Frontend.loading.monotonic", return_value=10.0):
+                    game.score = 50
+                    game._replace_expired(10.0)
+                    game._game.visible = True
+                    first, second, active = game._cards.values()
+                    first.expires = second.expires = 10.0
+                    if empty_click_first:
+                        await game._field.on_click(None)
+                        self.assertEqual(game._errors, 1)
+                        game._replace_expired(10.0)
+                    else:
+                        game._replace_expired(10.0)
+                        self.assertEqual(game._errors, 2)
+                        await game._field.on_click(None)
+
+                    self.assertEqual((game.score, game.streak, game._errors), (0, 0, 0))
+                    self.assertEqual(len(game._cards), game.CARD_COUNT)
+                    self.assertTrue(all(card.expires == 14.0 for card in game._cards.values()))
+                    await active.control.on_click(None)
+                    self.assertEqual(game.score, 0)
+
+    async def test_standalone_halves_active_and_new_card_times_at_each_milestone(self):
+        game = self.game(on_exit=AsyncMock())
+        game._random.uniform = Mock(return_value=4.0)
+        game._replace_expired(10.0)
+        milestones = ((49, 11.0, (1.5, 1.5), 2.0), (99, 12.0, (0.25, 0.59), 1.0))
+        for score, now, remaining, new_duration in milestones:
+            with self.subTest(score=score):
+                game.score = score
+                caught, *active = game._cards.values()
+                with patch("Frontend.loading.monotonic", return_value=now):
+                    await caught.control.on_click(None)
+                self.assertEqual(game.score, score + 1)
+                for card, duration in zip(active, remaining):
+                    self.assertAlmostEqual(card.expires, now + duration)
+                fade_end = now + game.FADE_SECONDS
+                self.assertEqual(caught.expires, fade_end)
+                game._replace_expired(fade_end)
+                replacement = next(card for card in game._cards.values()
+                                   if all(card is not previous for previous in active))
+                self.assertEqual(replacement.expires, fade_end + new_duration)
+
+    async def test_unpressed_cards_expire_without_overlap(self):
         game = self.game()
         await self.start(game)
         old = list(game._cards.values())
@@ -165,6 +291,42 @@ class LoadingNavigationTests(unittest.IsolatedAsyncioTestCase):
         fn, args = self.jobs[-1]
         return fn(*args)
 
+    async def test_settings_game_starts_new_streak_on_each_visit_and_saves_the_best(self):
+        front = self.front
+        front.page.push_route = AsyncMock()
+        for web in (True, False):
+            with self.subTest(web=web):
+                front.web = web
+                front.show_groups()
+                front.open_settings()
+                stack = front.screen_stack if web else front.page.views
+                settings = stack[-1]
+                button = next(c for c in walk_controls(settings) if isinstance(c, ft.Button)
+                              and isinstance(c.content, ft.Row)
+                              and any(getattr(child, "value", "").strip() == "Игра при загрузке"
+                                      for child in c.content.controls))
+                for length in (2, 1):
+                    button.on_click(None)
+                    game = front._loading_widget
+                    await self.mount(game, delay=2)
+                    self.assertTrue(game._game.visible)
+                    self.assertEqual(game.score, 0)
+                    self.assertEqual(game.streak, 0)
+                    for card in list(game._cards.values())[:length]:
+                        await card.control.on_click(None)
+                        await card.checkbox.on_change(None)
+                    self.assertEqual(game.score, length)
+                    self.assertEqual([span.text for span in game._score_text.spans],
+                                     [f"Подряд: {length} · ", "Ошибок: 0"])
+                    self.assertEqual(front.back.get_achievements()["best_card_streak"], 2)
+                    exit_button = next(c for c in walk_controls(game)
+                                       if isinstance(c, ft.Button) and c.content == "Выйти")
+                    await exit_button.on_click(None)
+                    self.assertTrue(game._stopped)
+                    self.assertIs(stack[-1], settings)
+                    await card.control.on_click(None)
+                    self.assertEqual(front.back.get_achievements()["best_card_streak"], 2)
+
     async def test_back_and_reopening_reset_score_and_ignore_old_completion(self):
         first = self.front._open_loading_view()
         await self.mount(first)
@@ -202,17 +364,30 @@ class LoadingNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(old._stopped)
         self.assertTrue(new._stopped)
 
-    async def test_update_finishes_during_game_without_waiting_for_animation(self):
+    async def test_update_game_resets_round_and_saves_record_when_update_finishes(self):
         front = self.front
         before = copy.deepcopy(front.web_store._data)
-        front.update_tasks()
+        front.update_and_show_groups()
         game = front._loading_widget
         await self.mount(game)
+        caught, missed, _ = game._cards.values()
+        await caught.control.on_click(None)
+        self.assertEqual([span.text for span in game._score_text.spans], ["Подряд: 1 · ", "Ошибок: 0"])
+        self.assertEqual(front.web_store._data, before)
+
+        missed.expires = monotonic() - 1
+        game._replace_expired(monotonic())
+        await game._field.on_click(None)
+        self.assertEqual([span.text for span in game._score_text.spans], ["Подряд: 0 · ", "Ошибок: 2"])
+        await game._field.on_click(None)
+        self.assertEqual((game.score, game.streak, game._errors), (0, 0, 0))
+
         await next(iter(game._cards.values())).control.on_click(None)
         with patch.object(front, "_refresh_task_data"):
             await self.update_job()
         self.assertTrue(game._stopped)
         self.assertIs(front.screen_stack[-1], front.main_cont)
+        before["achievements"] = [{"best_card_streak": 1}]
         self.assertEqual(front.web_store._data, before)
 
     async def assert_game_responds(self, game):
@@ -220,7 +395,8 @@ class LoadingNavigationTests(unittest.IsolatedAsyncioTestCase):
         score = game.score
         await card.control.on_click(None)
         self.assertEqual(game.score, score + 1)
-        self.assertEqual(game._score_text.value, f"Поймано: {score + 1}")
+        self.assertEqual([span.text for span in game._score_text.spans],
+                         [f"Подряд: {game.streak} · ", "Ошибок: 0"])
         await asyncio.sleep(0.08)
         self.assertNotIn(card, list(game._cards.values()))
 

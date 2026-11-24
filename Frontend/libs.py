@@ -25,6 +25,7 @@ class Fr_Libs:
         "nazad": ft.Icons.ARROW_BACK_ROUNDED,
         "plusS": ft.Icons.ADD_ROUNDED,
         "redact": ft.Icons.EDIT_ROUNDED,
+        "today": ft.Icons.TODAY_ROUNDED,
         "settings": ft.Icons.SETTINGS_ROUNDED,
         "update": ft.Icons.REFRESH_ROUNDED,
         "undo": ft.Icons.UNDO_ROUNDED,
@@ -88,6 +89,8 @@ class Fr_Libs:
             # Ограничение применяется только к мобильной веб-версии.
             viewport_width = float(getattr(page, "width", 0) or 360)
             if self.web:
+                if viewport_width < 260:
+                    viewport_width = 360
                 self.height_dialogs = self.page.height * 0.95
                 self.width_dialogs = max(260, min(350, viewport_width - 40))
             else:
@@ -190,7 +193,7 @@ class Fr_Libs:
             wallpaper.wrap_view(view)
         return view
 
-    def open_dialog(self, title, content, page, *, linkify=False):
+    def open_dialog(self, title, content, page, *, linkify=False, scrollable=False):
         """Открывает информационное сообщение как AlertDialog поверх текущей страницы
         (раньше это была отдельная страница/route, из-за чего лишний раз ломался
         стек навигации)."""
@@ -211,6 +214,7 @@ class Fr_Libs:
 
         dialog = ft.AlertDialog(
             modal=True,
+            scrollable=scrollable,
             bgcolor=self.ContBgColor,
             shape=ft.RoundedRectangleBorder(radius=8),
             title=self.create_dialog_title(title),
@@ -413,12 +417,12 @@ class Fr_Libs:
             content=ft.Column(
                 [
                     Cont_Warn,
-                    ft.Text(
+                    *([ft.Text(
                         f"{ask}",
                         size=self.text_size(16),
                         weight=ft.FontWeight.W_500,
                         color=self.TxtColor,
-                    ),
+                    )] if ask else []),
                     self.entry_task,
                     *([schedule_settings] if with_interval else []),
                     row_for_buttons,
@@ -456,7 +460,7 @@ class Fr_Libs:
         """Функция для создания кнопки с заданной картинкой и tooltip"""
         target_size = max(40 if compact else 44, size)
         size = min(size, 24 if compact else 36)
-        if self.icon_pack == "flet" or img == "undo":
+        if self.icon_pack == "flet" or img in {"today", "undo"}:
             content = ft.Icon(
                 self.FLET_ICON_PACK.get(img, ft.Icons.IMAGE_ROUNDED),
                 color=self.FletIconColor,
@@ -522,7 +526,7 @@ class Fr_Libs:
             button._nd_planner_corner_radius = FIELD_RADIUS
         return button
 
-    def style_glass_toolbar(self, container, row, *, labels=None):
+    def style_glass_toolbar(self, container, row, *, labels):
         """Одна стеклянная капсула с равными по ширине действиями."""
         container.content.tight = True
         if self.glass_mobile:
@@ -530,7 +534,6 @@ class Fr_Libs:
         row.scroll = None
         row.wrap = False
         row.spacing = 2
-        labels = labels or ("Настройки", "Аккаунт", "Отмена", "Обновить")
         for button, label in zip(row.controls, labels):
             button._nd_glass_toolbar_action = True
             icon = button.content

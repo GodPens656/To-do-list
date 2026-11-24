@@ -21,8 +21,9 @@ class PanelLayoutTests(unittest.TestCase):
                 back = Backend2.__new__(Backend2)
                 back.web, back.phone = False, phone
                 back.settings = Path(directory) / "settings.txt"
+                default_position = "bottom" if phone else "left"
                 back.set_default_settings()
-                self.assertEqual(back.read_settings()["action_panel_position"], "left")
+                self.assertEqual(back.read_settings()["action_panel_position"], default_position)
                 self.assertEqual(back.read_settings()["group_panel_position"], "top")
                 for position, _ in ACTION_PANEL_OPTIONS:
                     back.redact_setting("action_panel_position", position)
@@ -34,7 +35,7 @@ class PanelLayoutTests(unittest.TestCase):
                     self.assertEqual(reopened.read_settings()["group_panel_position"], "bottom")
                 back.redact_setting("action_panel_position", "invalid")
                 back.redact_setting("group_panel_position", "left")
-                self.assertEqual(back.read_settings()["action_panel_position"], "left")
+                self.assertEqual(back.read_settings()["action_panel_position"], default_position)
                 self.assertEqual(back.read_settings()["group_panel_position"], "top")
 
     def test_positions_keep_actions_reachable_and_lists_lazy_in_all_effects(self):
@@ -50,8 +51,10 @@ class PanelLayoutTests(unittest.TestCase):
                             front.libs.prepare(front.main_cont)
                             controls = walk_controls(front.main_cont)
                             for action in (front.button_add_task, front.settings, front.auth_btn,
-                                           front.undo_btn, front.upd_btn, front.group_tabs):
+                                           front.today_btn, front.undo_btn, front.group_tabs):
                                 self.assertIn(id(action), [id(c) for c in controls])
+                            if not phone:
+                                self.assertIn(id(front.upd_btn), [id(c) for c in controls])
                             self.assertIs(front.main_cont.content.controls[0 if groups_position == "top" else -2],
                                           front.group_tabs)
                             if effect == "none":
@@ -92,6 +95,21 @@ class PanelLayoutTests(unittest.TestCase):
                                 if isinstance(control, (ft.Column, ft.Row)):
                                     self.assertTrue(all(isinstance(child, ft.Control)
                                                         for child in control.controls))
+
+    def test_mobile_refresh_is_at_the_bottom_of_settings_and_runs_the_existing_refresh(self):
+        for phone in (False, True):
+            with self.subTest(phone=phone):
+                front = make_front(phone=phone)
+                front.open_settings()
+                refresh = [c for c in walk_controls(front.settings_cont)
+                           if isinstance(c, ft.Button) and c.content == "Обновить дела"]
+                self.assertEqual(len(refresh), int(phone))
+                button = refresh[0] if phone else front.upd_btn
+                if phone:
+                    self.assertIs(front.settings_cont.content.controls[-1], button)
+                with patch.object(front, "update_tasks") as update:
+                    button.on_click(None)
+                    update.assert_called_once_with(front.show_groups)
 
     def test_selectors_apply_immediately_and_preserve_group_data_and_theme(self):
         async def exercise(phone, native):

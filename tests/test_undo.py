@@ -125,12 +125,17 @@ class UndoUITests(unittest.TestCase):
             with self.subTest(phone=phone):
                 front = make_front(phone=phone)
                 front._update_control = Mock()
-                row = front.btns_cont.content
+                actions = front.btns_cont.content
+                if isinstance(actions, ft.Column):
+                    actions = actions.controls[0]
+                index = actions.controls.index(front.auth_btn)
+                self.assertIs(actions.controls[index + 1], front.today_btn)
+                self.assertIs(actions.controls[index + 2], front.undo_btn)
                 if phone:
-                    row = row.controls[0]
-                index = row.controls.index(front.auth_btn)
-                self.assertIs(row.controls[index + 1], front.undo_btn)
-                self.assertIs(row.controls[index + 2], front.upd_btn)
+                    self.assertEqual(front.today_btn.content.controls[1].value, 'Сегодня')
+                    self.assertEqual(len(actions.controls), index + 3)
+                else:
+                    self.assertIs(actions.controls[index + 3], front.upd_btn)
                 self.assertTrue(front.undo_btn.disabled)
                 front.back.saveB('Проверить отмену')
                 front.render_daily_repeat_tasks()
@@ -161,12 +166,14 @@ class UndoUITests(unittest.TestCase):
         self.assertTrue(any(g['id'] == group for g in front.back.get_groups()))
         self.assertTrue(front.groups_undo_btn.disabled)
 
-    def test_undo_icon_available_for_all_packs(self):
+    def test_undo_and_today_icons_available_for_all_packs(self):
         for pack in ('flet', 'minimalistic', 'minimalistic-blue', 'old', 'custom'):
             libs = Fr_Libs('chatgpt', False, icon_pack=pack)
-            button = libs.build_button_with_image('undo', 'Отмена')
-            self.assertIsInstance(button.content, ft.Icon)
-            self.assertEqual(button.content.icon, ft.Icons.UNDO_ROUNDED)
+            for name, icon in (('undo', ft.Icons.UNDO_ROUNDED), ('today', ft.Icons.TODAY_ROUNDED)):
+                with self.subTest(pack=pack, name=name):
+                    button = libs.build_button_with_image(name, name)
+                    self.assertIsInstance(button.content, ft.Icon)
+                    self.assertEqual(button.content.icon, icon)
 
 
 if __name__ == '__main__':

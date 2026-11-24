@@ -13,6 +13,7 @@ class NotificationService:
     """Сервис периодических уведомлений."""
 
     TITLE = "To-do"
+    BODY = "Не забывайте о своих делах"
     NOTIFICATION_ID = 1001
     ANDROID_PRELOAD_COUNT = 11
 
@@ -167,7 +168,7 @@ class NotificationService:
         deadline_enabled = settings.get("notification_deadline_enabled", False)
         if data is None:
             if self.data_provider is None:
-                return []
+                return [self.BODY]
             data = self.data_provider()
 
         bodies = []
@@ -200,7 +201,7 @@ class NotificationService:
                 bodies.append(f'Есть очень важные дела в группе "{group_name}"')
             if group_id in deadline_groups:
                 bodies.append(f'Скоро подойдёт дедлайн в делах группы "{group_name}"')
-        return bodies
+        return bodies or [self.BODY]
 
     def _parse_time(self, value, fallback):
         try:
@@ -376,9 +377,6 @@ class NotificationService:
             title,
             body,
     ):
-        if not self.notification_permission_requested:
-            await self.request_notification_permission()
-
         await self.notifications.schedule_notification(
             id=notification_id,
             title=title,

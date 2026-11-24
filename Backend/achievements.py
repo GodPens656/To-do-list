@@ -20,6 +20,29 @@ STREAK_MILESTONES = (
     (100, "Сто дней вперёд"),
     (365, "Год в деле"),
 )
+CARD_MILESTONES = (
+    (100, "Ловец галочек"),
+    (200, "Быстрые руки"),
+    (500, "Мастер карточек"),
+    (1000, "Легенда загрузки"),
+)
+
+
+def best_card_streak(data):
+    for item in reversed(data.get("achievements", [])):
+        if isinstance(item, dict):
+            streak = item.get("best_card_streak")
+            if type(streak) is int and streak > 0:
+                return streak
+    return 0
+
+
+def set_best_card_streak(data, streak):
+    records = [item for item in data.get("achievements", [])
+               if not isinstance(item, dict) or "best_card_streak" not in item]
+    if streak:
+        records.append({"best_card_streak": streak})
+    data["achievements"] = records
 
 
 def _count_word(number, forms):
@@ -73,6 +96,9 @@ def update_completion_history(previous, proposed, today):
             else:
                 records.pop(task_id, None)
     proposed["achievements"] = list(records.values())
+    card_streak = best_card_streak(previous)
+    if card_streak:
+        proposed["achievements"].append({"best_card_streak": card_streak})
 
 
 def achievement_summary(data, today):
@@ -94,25 +120,26 @@ def achievement_summary(data, today):
         cursor -= timedelta(days=1)
 
     total = len(history)
+    card_streak = best_card_streak(data)
     awards = []
-    for kind, milestones, value in (
-        ("tasks", TASK_MILESTONES, total),
-        ("streak", STREAK_MILESTONES, best),
+    for kind, milestones, value, verb, units, suffix in (
+        ("tasks", TASK_MILESTONES, total, "Выполнить", ("дело", "дела", "дел"), ""),
+        ("streak", STREAK_MILESTONES, best, "Выполнять дела", ("день", "дня", "дней"), " подряд"),
+        ("cards", CARD_MILESTONES, card_streak, "Поймать", ("карточку", "карточки", "карточек"), " подряд"),
     ):
         for target, title in milestones:
-            unit = (_count_word(target, ("дело", "дела", "дел")) if kind == "tasks"
-                    else _count_word(target, ("день", "дня", "дней")) + " подряд")
+            unit = _count_word(target, units) + suffix
             awards.append({
                 "id": f"{kind}_{target}", "kind": kind, "title": title,
                 "target": target, "value": min(value, target),
-                "description": f"Выполнить {target} {unit}" if kind == "tasks"
-                else f"Выполнять дела {target} {unit}",
+                "description": f"{verb} {target} {unit}",
                 "progress_label": f"{min(value, target)} / {target} {unit}",
                 "unlocked": value >= target,
             })
     return {
         "points": total * POINTS_PER_TASK,
         "completed_tasks": total,
+        "best_card_streak": card_streak,
         "current_streak": current,
         "best_streak": best,
         "completed_today": today in active_days,

@@ -1,17 +1,60 @@
 import asyncio
 import flet as ft
+from Backend.execution_period import describe_execution_period, execution_period_bounds
 from .controls import SurfaceHost
+from .execution_period import ExecutionPeriodColor
 from datetime import datetime
 from .theme import get_theme_colors
 from .libs import Fr_Libs
 from .attachments import attachment_controls
 from .task_actions import TaskActionsMenu
 from Backend.extended import Backend2
-from Backend.core import local_today
+from Backend.core import local_now, local_today
 from Backend.timing import timed
 
 from threading import Thread
 import threading
+
+
+class _TaskBadge(ft.Container):
+    def __init__(self, icon, text, color, text_size):
+        super().__init__(
+            content=ft.Row([
+                ft.Icon(icon, size=13, color=color),
+                ft.Text(text, size=text_size, color=color),
+            ], spacing=5, tight=True, wrap=True),
+            bgcolor=self._background(color),
+            border_radius=6,
+            padding=ft.Padding.symmetric(horizontal=7, vertical=3),
+        )
+
+    @staticmethod
+    def _background(color):
+        return ft.Colors.with_opacity(0.08, str(color).split(",")[0])
+
+
+class _ExecutionPeriodBadge(_TaskBadge):
+    def __init__(self, metadata, colors, text_size, web, page, workers):
+        self._workers = workers
+        self._period_color = ExecutionPeriodColor(
+            execution_period_bounds(metadata), colors, lambda: local_now(web, page),
+        )
+        color, _ = self._period_color.current()
+        super().__init__(ft.Icons.DATE_RANGE_ROUNDED, describe_execution_period(metadata, prefix="До"),
+                         color, text_size)
+
+    def did_mount(self):
+        label = self.content.controls[1]
+        self._period_color.start(self.page, label.color, self._apply_color, self._workers)
+
+    def will_unmount(self):
+        self._period_color.stop()
+
+    def _apply_color(self, color):
+        icon, label = self.content.controls
+        icon.color = label.color = color
+        self.bgcolor = self._background(color)
+        self.update()
 
 
 class Utils:
@@ -75,6 +118,11 @@ class Utils:
             self.height_for_dlg_spacer = 0
         self.btn_new_task = ft.Button()
         self.cloud = cloud
+        self._execution_period_workers = set()
+
+    def stop_execution_period_badges(self):
+        for worker in tuple(self._execution_period_workers):
+            worker.cancel()
 
     def _task_menu_appearance(self):
         """Повторяет оформление прежнего PopupMenuButton один раз на тему."""
@@ -93,7 +141,9 @@ class Utils:
     def create_row_with_task(self, task, status, id_task, created_date=None, group_id='default',
                              deadline=None, priority='Неважно', info_type='created_date',
                              *, show_checkbox=True, group_settings=None, attachments=None,
-                             on_copy=None, on_repeat=None, collapse=False):
+                             on_copy=None, on_repeat=None, collapse=False,
+                             execution_start=None, execution_end=None, extra_details=(),
+                             compact=False, interactive=True):
         """Функция для создания и возвращения строки с делом, кнопками и т.д.
         created_date — дата создания дела (ДД-ММ-ГГГГ), отображается
         мелкой подписью под названием дела, если известна и если включена
@@ -104,27 +154,28 @@ class Utils:
         taskW = self.libs.linked_text(
             f"{task}",
             no_wrap=False,
-            size=self.libs.text_size(self.font),
+            size=self.libs.text_size(13 if compact else self.font),
             color=self.TxtColor,
             weight=ft.FontWeight.W_500,
+            max_lines=2 if compact else None,
+            overflow=ft.TextOverflow.ELLIPSIS if compact else None,
             style=ft.TextStyle(decoration=ft.TextDecoration.LINE_THROUGH)
             if status
             else None,
         )
 
-        if group_settings is None:
-            group_settings = self.back.get_group_settings(group_id or 'default')
-        show_created_date = group_settings["show_created_date"]
-
         details = []
-        # При выборе дедлайна или важности показываем только выбранную
+        # При выборе другого вида сведений показываем только выбранную
         # дополнительную информацию, без даты создания.
-        if created_date and show_created_date and info_type == "created_date":
-            details.append(ft.Text(
-                f"Создано: {created_date}",
-                size=self.libs.text_size(12),
-                color=self.colors["MutedColor"],
-            ))
+        if created_date and info_type == "created_date":
+            if group_settings is None:
+                group_settings = self.back.get_group_settings(group_id or 'default')
+            if group_settings["show_created_date"]:
+                details.append(ft.Text(
+                    f"Создано: {created_date}",
+                    size=self.libs.text_size(12),
+                    color=self.colors["MutedColor"],
+                ))
         if info_type == "deadline" and deadline:
             deadline_color = ft.Colors.with_opacity(0.75, self.TxtColor)
             try:
@@ -152,10 +203,17 @@ class Utils:
             details.append(self._task_badge(
                 ft.Icons.FLAG_OUTLINED, priority, priority_color,
             ))
+        if info_type == "execution_period":
+            details.append(_ExecutionPeriodBadge(
+                {"execution_start": execution_start, "execution_end": execution_end},
+                self.colors, self.libs.text_size(12),
+                self.back.web, self.back.page, self._execution_period_workers,
+            ))
+        details.extend(extra_details)
         if attachments and not self.phone:
             details.append(attachment_controls(self.libs, attachments))
         task_text = self.libs.collapsible_task_text(taskW, collapse)
-        if details:
+        if details and not compact:
             task_content = ft.Column(
                 controls=[task_text, *details],
                 spacing=3 if self.phone else 6,
@@ -170,6 +228,10 @@ class Utils:
             checkbox = ft.Checkbox(
                 value=status,
                 tooltip="Отметить выполнение",
+                disabled=not interactive,
+                width=36 if compact else None,
+                height=40 if compact else None,
+                visual_density=ft.VisualDensity.COMPACT if compact else None,
             )
             checkbox.on_change = lambda e: self.on_change_checkbox(
                 e, id_task, checkbox.value, row_with_task, taskW
@@ -180,6 +242,10 @@ class Utils:
             self.libs, id_task, icon_color=menu_icon_color, show_checkbox=show_checkbox,
             on_copy=on_copy, on_repeat=on_repeat,
         )
+        menu.disabled = not interactive
+        if compact:
+            menu.content.width = 36
+            menu.content.height = 40
         redact, delete = menu.edit, menu.delete
 
         cont_with_actions = ft.Container(
@@ -187,54 +253,54 @@ class Utils:
         )
 
         """Возвращение"""
-        text_container = ft.Container(content=task_content, expand=True)
-        row_controls = (
-            [*([checkbox] if checkbox is not None else []), text_container, cont_with_actions]
-            if self.phone else
-            [cont_with_actions, *([checkbox] if checkbox is not None else []), text_container]
-        )
-        if attachments and self.phone:
-            # Share the whole card body with filenames so their buttons line up
-            # at the right edge, below the task actions.
-            body = ft.Column([
-                ft.Row(
-                    [text_container, cont_with_actions],
-                    spacing=4 if self.phone else 10,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-                attachment_controls(self.libs, attachments),
-            ], spacing=3 if self.phone else 6, tight=True, expand=True)
-            row_controls = [*([checkbox] if checkbox is not None else []), body]
-        row_with_task = SurfaceHost(
-            content=ft.Row(
-                controls=row_controls,
-                spacing=4 if self.phone else 10,
+        text_container = ft.Container(content=task_content, expand=None if compact else True)
+        check_controls = [checkbox] if checkbox is not None else []
+        if compact:
+            footer = ft.Row([
+                ft.Column(details, spacing=3, tight=True, expand=True),
+                *check_controls,
+                cont_with_actions,
+            ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            card_content = ft.Column(
+                [text_container, footer], spacing=0, tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            )
+        else:
+            row_controls = ([*check_controls, text_container, cont_with_actions] if self.phone else
+                            [cont_with_actions, *check_controls, text_container])
+            if attachments and self.phone:
+                # Share the whole card body with filenames so their buttons line up
+                # at the right edge, below the task actions.
+                body = ft.Column([
+                    ft.Row(
+                        [text_container, cont_with_actions], spacing=4,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    attachment_controls(self.libs, attachments),
+                ], spacing=3, tight=True, expand=True)
+                row_controls = [*check_controls, body]
+            card_content = ft.Row(
+                row_controls, spacing=4 if self.phone else 10,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
+            )
+        row_with_task = SurfaceHost(
+            content=card_content,
             bgcolor=self.ContBgColor,
             border=ft.Border.all(1, self.colors["SoftBorderColor"]),
             border_radius=14,
             padding=ft.Padding.symmetric(
-                horizontal=6 if self.phone else 12,
-                vertical=6 if self.phone else 12,
+                horizontal=8 if compact else 6 if self.phone else 12,
+                vertical=4 if compact else 6 if self.phone else 12,
             ),
             opacity=0.6 if status else 1,
             animate_opacity=160,
         )
-        row_with_task._nd_glass_card = True
+        row_with_task._nd_glass_card = "task" if show_checkbox else "note"
         row_with_task._nd_reorder_area = text_container
         return [row_with_task, delete, redact, taskW, checkbox]
 
     def _task_badge(self, icon, text, color):
-        return ft.Container(
-            content=ft.Row([
-                ft.Icon(icon, size=13, color=color),
-                ft.Text(text, size=self.libs.text_size(12), color=color),
-            ], spacing=5, tight=True, wrap=True),
-            bgcolor=ft.Colors.with_opacity(0.08, str(color).split(",")[0]),
-            border_radius=6,
-            padding=ft.Padding.symmetric(horizontal=7, vertical=3),
-        )
+        return _TaskBadge(icon, text, color, self.libs.text_size(12))
 
     @timed
     def on_change_checkbox(self, e, id_task, status, row_with_task, taskW, *, update=True):

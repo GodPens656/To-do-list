@@ -1,7 +1,7 @@
 """Shared controls and colors for task execution periods."""
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 
 import flet as ft
@@ -97,6 +97,7 @@ class ExecutionPeriodEditor:
         button.on_click = open_picker
         controls = [self.date_field, button]
         self.time_fields = {}
+        self._typed_times = {}
         for key, title in (("execution_start", "Начало выполнения"),
                            ("execution_end", "Конец выполнения")):
             value = parse_execution_datetime(metadata.get(key))
@@ -104,25 +105,48 @@ class ExecutionPeriodEditor:
                 value=value.strftime("%H:%M") if value else "",
                 hint_text="ЧЧ:ММ", max_length=5, data=f"{key}_time",
                 width=front.libs.width_dialogs * 0.95,
+                keyboard_type=ft.KeyboardType.NUMBER,
+                input_filter=ft.InputFilter(regex_string="[0-9:]"),
+                on_change=lambda _, key=key: self._format_time(key),
             )
             controls.extend([
                 ft.Text(title, size=front.libs.text_size(16), color=front.TxtColor),
                 time_field,
             ])
             self.time_fields[key] = time_field
+            self._typed_times[key] = time_field.value
         self.control = ft.Column(controls, spacing=8, visible=visible)
 
-    def reset(self, selected_date=None):
-        for field in (self.date_field, *self.time_fields.values()):
-            field.value = ""
+    def _format_time(self, key):
+        field = self.time_fields[key]
+        value = field.value or ""
+        previous = self._typed_times[key]
+        formatted = value
+        if not re.fullmatch(r"[0-9]{0,2}:[0-9]{0,2}", value):
+            digits = value.replace(":", "")[:4]
+            formatted = f"{digits[:2]}:{digits[2:]}" if len(digits) >= 2 else digits
+            # Backspace immediately after the automatically inserted colon erases an hour digit.
+            if len(value) == 2 and formatted == previous:
+                formatted = digits[:1]
+        self._typed_times[key] = formatted
+        if formatted != value:
+            field.value = formatted
+            caret = 2 if formatted == previous else len(formatted)
+            field.selection = ft.TextSelection(base_offset=caret, extent_offset=caret)
+            self.front._update_control(field)
+
+    def reset(self, selected_date=None, *, times=None):
+        self.date_field.value = selected_date.strftime("%d-%m-%Y") if selected_date else ""
+        self.date_field.error = None
+        for (key, field), value in zip(self.time_fields.items(), times or (None, None)):
+            field.value = value.strftime("%H:%M") if value is not None else ""
+            self._typed_times[key] = field.value
+            field.selection = None
             field.error = None
-        if selected_date is not None:
-            self.date_field.value = selected_date.strftime("%d-%m-%Y")
         self.picker.value = selected_date
         self.picker.open = False
 
     def values(self):
-        result = {}
         parsed_values = []
         invalid = []
         self.date_field.error = None
@@ -132,22 +156,27 @@ class ExecutionPeriodEditor:
             self.date_field.error = "Выберите дату"
             invalid.append(self.date_field)
             date_value = None
-        for key, time_field in self.time_fields.items():
+        for time_field in self.time_fields.values():
             time_field.error = None
             time_value = time_field.value or ""
             if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", time_value):
                 time_field.error = "Введите время в формате ЧЧ:ММ (00:00–23:59)"
                 invalid.append(time_field)
             elif date_value:
-                combined = datetime.combine(
+                parsed_values.append(datetime.combine(
                     date_value.date(), datetime.strptime(time_value, "%H:%M").time(),
-                )
-                parsed_values.append(combined)
-                result[key] = combined.isoformat(timespec="minutes")
-        if not invalid and parsed_values[1] <= parsed_values[0]:
-            end_time = self.time_fields["execution_end"]
-            end_time.error = "Конец выполнения должен быть позже начала"
-            invalid.append(end_time)
+                ))
+        if not invalid:
+            start, end = parsed_values
+            if end < start and not (end.hour or end.minute) and end.date() < datetime.max.date():
+                end += timedelta(days=1)
+            if end <= start:
+                end_time = self.time_fields["execution_end"]
+                end_time.error = "Конец выполнения должен быть позже начала"
+                invalid.append(end_time)
         # Refresh errors after correcting the date or either time.
         self.front._update_control(self.date_field, *self.time_fields.values())
-        return None if invalid else result
+        if invalid:
+            return None
+        return {"execution_start": start.isoformat(timespec="minutes"),
+                "execution_end": end.isoformat(timespec="minutes")}

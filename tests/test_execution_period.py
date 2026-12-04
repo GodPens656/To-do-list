@@ -211,6 +211,30 @@ def test_single_calendar_button_sets_date_for_both_times_and_serializes():
     }
 
 
+def test_time_input_inserts_the_separator_and_moves_the_caret_to_minutes():
+    front = make_front(phone=True)
+    front._update_control = Mock()
+    editor = ExecutionPeriodEditor(front, visible=True)
+    editor.reset(date(2030, 11, 15))
+    for field in editor.time_fields.values():
+        field.value = "0"
+        field.on_change(None)
+        assert field.value == "0"
+        field.value = "09"
+        field.on_change(None)
+        assert field.value == "09:"
+        assert field.selection == ft.TextSelection(base_offset=3, extent_offset=3)
+        field.value = "09"
+        field.on_change(None)
+        assert field.value == "0"
+    start, end = editor.time_fields.values()
+    start.value = "0930"
+    start.on_change(None)
+    end.value = "11:45"
+    end.on_change(None)
+    assert editor.values() == {key: PERIOD[key] for key in ("execution_start", "execution_end")}
+
+
 def test_metadata_form_switching_hides_period_and_clears_saved_values():
     front = make_front()
     front._update_control = Mock()

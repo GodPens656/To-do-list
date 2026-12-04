@@ -932,14 +932,9 @@ class Front(NotesMixin, ReorderingMixin):
                 ft.dropdown.Option(key="execution_period_desc", text="По периоду выполнения\n- по удаленности"),
             ],
         )
-        additional_filter = ft.Dropdown(
-            value=self.current_status_sort or "disabled",
+        additional_filter = self.libs.create_task_status_filter(
+            self.current_status_sort,
             width=self.libs.width_dialogs * 0.95,
-            options=[
-                ft.dropdown.Option(key="disabled", text="Отключено"),
-                ft.dropdown.Option(key="incomplete_first", text="Сначала невыполненные"),
-                ft.dropdown.Option(key="complete_first", text="Сначала выполненные"),
-            ],
         )
 
         def apply_filters(event=None):
@@ -1724,20 +1719,24 @@ class Front(NotesMixin, ReorderingMixin):
         ))
 
     def open_day_schedule(self, *, back_tooltip="Назад к расписаниям", day=None, group_id="",
-                          replace=False):
+                          status_sort=None, replace=False):
         from .daily_schedule import DailyTaskSchedule
 
-        self.daily_schedule = DailyTaskSchedule(self, back_tooltip=back_tooltip, day=day, group_id=group_id)
+        self.daily_schedule = DailyTaskSchedule(
+            self, back_tooltip=back_tooltip, day=day, group_id=group_id, status_sort=status_sort,
+        )
         self.open_page(
-            self.daily_schedule.header, self.daily_schedule.content,
+            self.daily_schedule.header, self.daily_schedule.screen_content,
             self.daily_schedule.back, "schedule-day", width=self.daily_schedule.width, replace=replace,
         )
 
     def open_month_schedule(self, *, back_tooltip="Назад к расписаниям", day=None, group_id="",
-                            replace=False):
+                            status_sort=None, replace=False):
         from .schedule import TaskSchedule
 
-        self.task_schedule = TaskSchedule(self, back_tooltip=back_tooltip, day=day, group_id=group_id)
+        self.task_schedule = TaskSchedule(
+            self, back_tooltip=back_tooltip, day=day, group_id=group_id, status_sort=status_sort,
+        )
         self.open_page(
             self.task_schedule.header, self.task_schedule.content,
             self.task_schedule.back, "schedule", width=self.task_schedule.width, replace=replace,

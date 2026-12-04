@@ -285,7 +285,7 @@ class DailyScheduleUiTests(unittest.TestCase):
                 self.assertTrue(schedule.empty.visible)
 
     def test_default_list_marks_overlapping_tasks_and_scrolls_to_the_first_active_card(self):
-        front = make_front(phone=True)
+        front = make_front()
         work = front.back.create_group("Работа")
 
         def add(name, start, end, *, group="default", completed=False):
@@ -325,7 +325,8 @@ class DailyScheduleUiTests(unittest.TestCase):
                 asyncio.run(on_size_change(event))
                 scroll_to.assert_awaited_once_with(scroll_key=anchor.key, duration=200)
 
-            checkbox = agenda_cards(schedule)[1].content.controls[0]
+            checkbox = next(control for control in walk_controls(agenda_cards(schedule)[1])
+                            if isinstance(control, ft.Checkbox))
             checkbox.value = True
             checkbox.on_change(None)
             self.assertTrue(front.back.get_task(first)["status"])
@@ -343,6 +344,98 @@ class DailyScheduleUiTests(unittest.TestCase):
                 select_view(schedule, "table")
                 select_view(schedule, "list")
                 self.assertEqual(schedule._focus_card.data.task_id, upcoming)
+
+    def test_mobile_list_scrolls_its_filters_with_cards_and_uses_the_standard_footer(self):
+        for effect in ("liquid_glass_half", "none"):
+            with self.subTest(effect=effect), patch("Frontend.daily_schedule.local_now", return_value=NOW):
+                front = make_front(phone=True, effect=effect)
+                front.back.saveB("Встреча", **PERIOD)
+                schedule = DailyTaskSchedule(front)
+                self.assertEqual(schedule.layout.scroll, ft.ScrollMode.AUTO)
+                self.assertIn(schedule.group_filter, list(walk_controls(schedule.layout)))
+                self.assertIn(schedule.status_filter, list(walk_controls(schedule.layout)))
+                self.assertIn(schedule.listing, list(walk_controls(schedule.layout)))
+                self.assertIsNone(schedule.body.expand)
+                self.assertIsNone(schedule.listing.scroll)
+                self.assertIsNone(schedule._focus_card)
+                self.assertNotIn(schedule.add_task_button, list(walk_controls(schedule.layout)))
+                footer = schedule.screen_content.controls[-1]
+                if effect == "liquid_glass_half":
+                    self.assertIsInstance(schedule.screen_content, ft.Stack)
+                    self.assertIsNotNone(footer.bottom)
+                    self.assertTrue(schedule.list_bottom_space.visible)
+                else:
+                    self.assertIsInstance(schedule.screen_content, ft.Column)
+                    self.assertIsNone(footer.bottom)
+                footer_controls = list(walk_controls(footer))
+                self.assertIn(schedule.add_task_button, footer_controls)
+                self.assertIn(schedule.undo_button, footer_controls)
+
+                select_view(schedule, "table")
+                self.assertIsNone(schedule.layout.scroll)
+                self.assertTrue(schedule.body.expand)
+                self.assertEqual(schedule.table_view.scroll, ft.ScrollMode.AUTO)
+                select_view(schedule, "list")
+                self.assertEqual(schedule.layout.scroll, ft.ScrollMode.AUTO)
+
+    def test_day_status_filter_groups_completed_tasks_across_list_sections(self):
+        front = make_front(phone=True)
+        front.current_status_sort = "complete_first"
+        overdue = front.back.saveB("Просроченный срок", info_type="deadline", deadline="28-10-2026")
+        timed_done = front.back.saveB("Утреннее дело", **{**PERIOD, "execution_start": f"{TODAY}T09:00"})
+        timed_open = front.back.saveB("Дневное дело", **PERIOD)
+        due_open = front.back.saveB("Открытый срок", info_type="deadline", deadline="29-10-2026")
+        due_done = front.back.saveB("Закрытый срок", info_type="deadline", deadline="29-10-2026")
+        for task_id in (timed_done, due_done):
+            front.back.redact_statusB(task_id, True)
+
+        with patch("Frontend.daily_schedule.local_now", return_value=NOW):
+            schedule = DailyTaskSchedule(front)
+            self.assertEqual(schedule.status_filter.value, "complete_first")
+            self.assertEqual([card.data.task_id for card in agenda_cards(schedule)],
+                             [timed_done, due_done, overdue, timed_open, due_open])
+
+            schedule.status_filter.value = "disabled"
+            schedule.status_filter.on_select(None)
+            self.assertEqual([card.data.task_id for card in agenda_cards(schedule)],
+                             [overdue, timed_done, timed_open, due_open, due_done])
+
+            schedule.status_filter.value = "incomplete_first"
+            schedule.status_filter.on_select(None)
+            self.assertEqual([card.data.task_id for card in agenda_cards(schedule)],
+                             [overdue, timed_open, due_open, timed_done, due_done])
+
+            timed_card = agenda_cards(schedule)[1]
+            checkbox = next(control for control in walk_controls(timed_card) if isinstance(control, ft.Checkbox))
+            checkbox.value = True
+            checkbox.on_change(None)
+            self.assertEqual([card.data.task_id for card in agenda_cards(schedule)],
+                             [overdue, due_open, timed_done, timed_open, due_done])
+            self.assertIn("Дел на сегодня: 5", schedule.summary.value)
+            self.assertEqual(front.current_status_sort, "complete_first")
+
+    def test_day_table_sorts_previews_and_hour_details_within_each_cell(self):
+        front = make_front(phone=True)
+        task_ids = [front.back.saveB(f"Дело {number}", **PERIOD) for number in range(5)]
+        for task_id in task_ids[::2]:
+            front.back.redact_statusB(task_id, True)
+
+        with patch("Frontend.daily_schedule.local_now", return_value=NOW):
+            schedule = select_view(DailyTaskSchedule(front), "table")
+            for mode, order in (("incomplete_first", [1, 3, 0, 2, 4]),
+                                ("complete_first", [0, 2, 4, 1, 3]),
+                                ("disabled", [0, 1, 2, 3, 4])):
+                with self.subTest(mode=mode):
+                    schedule.status_filter.value = mode
+                    schedule.status_filter.on_select(None)
+                    cell = schedule.grid.controls[10].controls[1]
+                    expected = [task_ids[index] for index in order]
+                    preview = cell.content.controls[:-1]
+                    self.assertEqual([card.data.task_id for card in preview], expected[:3])
+                    cell.content.controls[-1].on_click(None)
+                    dialog = front.page.show_dialog.call_args.args[0]
+                    listing = dialog.content.content.controls[0]
+                    self.assertEqual([card.data.task_id for card in listing.controls], expected)
 
     def test_switching_views_keeps_the_filter_and_date_for_an_overnight_task(self):
         front = make_front()
@@ -542,8 +635,6 @@ class DailyScheduleUiTests(unittest.TestCase):
                 schedule_screen = front.screen_stack[-1]
                 self.assertIn(schedule.add_task_button, list(walk_controls(schedule_screen)))
                 if phone:
-                    panel = schedule.content.content.controls[-1]
-                    self.assertEqual(panel.content.controls, [schedule.add_task_button, schedule.undo_button])
                     front.back.clear_undo()
                     self.assertTrue(schedule.undo_button.disabled)
                 else:
@@ -602,6 +693,30 @@ class DailyScheduleUiTests(unittest.TestCase):
                 self.assertEqual(selector.value, "created_date")
                 self.assertFalse(extra.expanded)
                 self.assertTrue(all(not field.value for field in fields.values()))
+
+    def test_mobile_table_cell_prefills_group_date_and_hour_including_midnight(self):
+        front = make_front(phone=True)
+        work = front.back.create_group("Работа")
+        front.show_groups()
+        front.open_day_schedule(day=TODAY)
+        schedule = select_view(front.daily_schedule, "table")
+        screen = front.screen_stack[-1]
+
+        for hour, end in ((9, "2026-10-29T10:00"), (23, "2026-10-30T00:00")):
+            with self.subTest(hour=hour):
+                cell = next(cell for cell in schedule.grid.controls[hour + 1].controls if cell.data == (hour, work))
+                cell.on_click(None)
+                controls = list(walk_controls(front.screen_stack[-1]))
+                fields = {field.data: field.value for field in controls if isinstance(field, ft.TextField)}
+                group = next(control for control in controls if control.data == "new-task-group")
+                self.assertEqual(group.value, work)
+                self.assertEqual(fields["execution_date"], "29-10-2026")
+                self.assertEqual(fields["execution_start_time"], f"{hour:02d}:00")
+                self.assertEqual(fields["execution_end_time"], end[-5:])
+                front.entry_task.value = f"Дело на {hour:02d}:00"
+                self.assertTrue(front.create_task.on_click(None))
+                self.assertIs(front.screen_stack[-1], screen)
+                self.assertEqual(schedule.hour_entries[(hour, work)][0].end.isoformat(timespec="minutes"), end)
 
     def test_mobile_undo_keeps_schedule_open_when_the_current_group_is_removed(self):
         front = make_front(phone=True)

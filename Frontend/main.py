@@ -415,7 +415,8 @@ class MainWidgets(Utils3):
 
         self.new_task_dialog = None  # страница создаётся при каждом переходе
 
-        def open_new_task(e=None, *, execution_date=None, group_id=None, refresh_schedule=None):
+        def open_new_task(e=None, *, execution_date=None, execution_times=None, group_id=None,
+                          refresh_schedule=None):
             nonlocal planning_day, refresh_parent, task_names
             if group_id is None and self.back.get_group_type(self.current_group_id) == 'notes':
                 self.open_note_editor()
@@ -445,7 +446,7 @@ class MainWidgets(Utils3):
             deadline_field.error = None
             deadline_picker.value = None
             deadline_picker.open = False
-            period.reset(execution_date)
+            period.reset(execution_date, times=execution_times)
             priority_dropdown.value = "Неважно"
             attachments.reset()
             update_extra_controls()

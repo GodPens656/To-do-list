@@ -1,7 +1,7 @@
 """A day overview and an hourly table for scheduled execution periods."""
 
 import asyncio
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from math import ceil
 
 import flet as ft
@@ -82,7 +82,7 @@ class DailyTaskSchedule:
     CELL_BORDER_WIDTH = 0.5
     LAST_DAY = date.max - timedelta(days=1)  # The schedule also needs the following midnight.
 
-    def __init__(self, front, *, back_tooltip="Назад", day=None, group_id=""):
+    def __init__(self, front, *, back_tooltip="Назад", day=None, group_id="", status_sort=None):
         self.front = front
         self.libs = front.libs
         self.colors = self.libs.colors
@@ -122,17 +122,26 @@ class DailyTaskSchedule:
             border_color=self.colors["BorderColor"], dense=True,
             on_select=lambda _: self.refresh(focus=True),
         )
+        self.status_filter = self.libs.create_task_status_filter(
+            front.current_status_sort if status_sort is None else status_sort,
+            label="Дополнительный фильтр",
+            width=self.width - 2 * (self.PANEL_PADDING + self.PANEL_BORDER_WIDTH) if compact else 250,
+            text_size=self.libs.text_size(13), color=self.colors["TxtColor"],
+            border_color=self.colors["BorderColor"], dense=True,
+            on_select=lambda _: self.refresh(),
+        )
         self.refresh_button = ActionIconButton(
             ft.Icons.REFRESH_ROUNDED, tooltip="Обновить расписание",
             icon_color=self.colors["TxtColor"], on_click=lambda _: self.refresh(),
         )
         self.add_task_button = self.libs.create_style_button("Добавить дело", ft.Icons.ADD_ROUNDED, primary=True)
         self.add_task_button.on_click = self.open_new_task
-        if compact:
+        if compact and not front.phone:
             self.add_task_button.style.padding = ft.Padding.symmetric(horizontal=12, vertical=8)
         self.mode_switch = schedule_mode_switch(
             self.libs, "day", lambda: front.open_month_schedule(
-                day=self.day, group_id=self.group_filter.value, back_tooltip=back_tooltip, replace=True,
+                day=self.day, group_id=self.group_filter.value, back_tooltip=back_tooltip,
+                status_sort=self.status_filter.value, replace=True,
             ),
         )
         self.view_switch = ft.SegmentedButton(
@@ -164,36 +173,58 @@ class DailyTaskSchedule:
                                self.group_filter, self.refresh_button], spacing=12),
                    ])
         self.undo_button = None
-        view_controls = [self.add_task_button, self.view_switch]
-        footer = []
-        if front.phone:
-            self.undo_button = self.libs.create_style_button("Отмена", ft.Icons.UNDO_ROUNDED)
-            self.undo_button.tooltip = "Отменить последнее действие"
-            self.undo_button.style.padding = self.add_task_button.style.padding
-            self.undo_button.disabled = not front.back.can_undo()
-            self.undo_button.on_click = lambda _: front.undo_last_action(refresh_schedule=self.refresh)
-            view_controls = [self.view_switch]
-            footer.append(ft.Container(
-                content=ft.Row([self.add_task_button, self.undo_button], spacing=8, run_spacing=8,
-                               wrap=True, alignment=ft.MainAxisAlignment.CENTER),
-                width=float("inf"), padding=8, border_radius=12, bgcolor=self.secondary_cell_fill,
-                border=ft.Border.all(self.PANEL_BORDER_WIDTH, self.colors["SoftBorderColor"]),
-            ))
+        view_controls = [self.view_switch] if front.phone else [self.add_task_button, self.view_switch]
+        self.layout = _ScheduleLayout([
+            ft.Container(ft.Column(toolbar, spacing=14), padding=ft.Padding.only(top=8)),
+            ft.Row([*view_controls, self.status_filter], spacing=8, run_spacing=8, wrap=True),
+            self.summary, self.empty, self.body,
+        ], self.refresh_clock)
         self.content = self.libs.host(
-            content=_ScheduleLayout([
-                ft.Container(ft.Column(toolbar, spacing=14), padding=ft.Padding.only(top=8)),
-                ft.Row(view_controls, spacing=8, run_spacing=8, wrap=True),
-                self.summary, self.empty, self.body, *footer,
-            ], self.refresh_clock),
-            width=self.width, expand=True, padding=self.PANEL_PADDING,
+            content=self.layout, width=self.width, expand=True, padding=self.PANEL_PADDING,
             bgcolor=self.colors["ContBgColor"], border_radius=16,
             border=ft.Border.all(self.PANEL_BORDER_WIDTH, self.colors["SoftBorderColor"]),
         )
+        self.screen_content = self.content
+        self.list_bottom_space = None
+        if front.phone:
+            self.undo_button = self.libs.create_style_button("Отмена", ft.Icons.UNDO_ROUNDED)
+            self.undo_button.tooltip = "Отменить последнее действие"
+            self.undo_button.disabled = not front.back.can_undo()
+            self.undo_button.on_click = lambda _: front.undo_last_action(refresh_schedule=self.refresh)
+            actions = ft.Row([self.add_task_button, self.undo_button])
+            panel = ft.Container(
+                ft.Column([actions]), bgcolor=self.colors["ContBgColor"],
+                border=ft.Border.all(self.PANEL_BORDER_WIDTH, self.colors["SoftBorderColor"]),
+            )
+            self.libs.style_glass_toolbar(panel, actions, labels=("Добавить дело", "Отмена"))
+            if self.libs.glass_mobile:
+                bottom = 16
+                inset = self.libs.MOBILE_TOOLBAR_BUTTON_HEIGHT + 2 * panel.padding + bottom
+                self.list_bottom_space = ft.Container(height=inset)
+                self.layout.controls.append(self.list_bottom_space)
+                self.table_view.controls.append(ft.Container(height=inset))
+                self.content.expand = None
+                self.screen_content = ft.Stack([
+                    self.content, ft.Container(panel, left=10, right=10, bottom=bottom),
+                ], expand=True, fit=ft.StackFit.EXPAND)
+            else:
+                self.screen_content = ft.Column([self.content, panel], expand=True, spacing=8,
+                                                horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        self._layout_view()
         self.refresh(update=False, focus=True)
 
-    def switch_view(self, _):
+    def _layout_view(self):
         show_table = self.view_switch.selected == ["table"]
         self.body.content = self.table_view if show_table else self.listing
+        scroll_together = self.front.phone and not show_table
+        self.layout.scroll = ft.ScrollMode.AUTO if scroll_together else None
+        self.body.expand = None if scroll_together else True
+        self.listing.scroll = None if scroll_together else ft.ScrollMode.AUTO
+        if self.list_bottom_space is not None:
+            self.list_bottom_space.visible = scroll_together
+
+    def switch_view(self, _):
+        self._layout_view()
         self.refresh(focus=True)
 
     def move_day(self, offset):
@@ -207,12 +238,14 @@ class DailyTaskSchedule:
         self.selected_day = None
         self.refresh(focus=True)
 
-    def open_new_task(self, _):
-        group_id = self.group_filter.value or self.front.current_group_id
+    def open_new_task(self, _, *, hour=None, group_id=None):
+        group_id = group_id or self.group_filter.value or self.front.current_group_id
         if group_id not in self.groups:
             group_id = "default"
+        times = (time(hour), time((hour + 1) % 24)) if hour is not None else None
         self.front.open_new_task(
             execution_date=self.day,
+            execution_times=times,
             group_id=group_id,
             refresh_schedule=lambda: self.refresh(update=False),
         )
@@ -478,11 +511,13 @@ class DailyTaskSchedule:
     def _render_list(self, statuses, *, focus=False):
         self._shown_statuses = statuses
         active, upcoming = statuses
+        status_sort = self.status_filter.value
         cards = [self.entry_card(entry, list_view=True, status=(
             "Сейчас" if index in active else "Следующее" if index == upcoming else None
         )) for index, entry in enumerate(self.entries)]
         self._focus_card = None
-        if focus and cards and not (self.overdue or self.due):
+        if (focus and not self.front.phone and cards and not (self.overdue or self.due)
+                and status_sort == "disabled"):
             index = min(active) if active else upcoming
             self._focus_card = cards[index if index is not None else 0]
             self._focus_card.key = ft.ScrollKey("schedule-list-focus")
@@ -492,6 +527,13 @@ class DailyTaskSchedule:
             ("По времени", cards),
             ("До конца дня", [self._agenda_card(entry) for entry in self.due]),
         )
+        if status_sort in ("incomplete_first", "complete_first"):
+            completed = [card for _, section in sections for card in section if card.data.completed]
+            completed_section = ("Выполненные", completed)
+            remaining = [(title, [card for card in section if not card.data.completed])
+                         for title, section in sections]
+            sections = ([completed_section, *remaining] if status_sort == "complete_first"
+                        else [*remaining, completed_section])
         self.listing.controls = []
         for title, section_cards in sections:
             if section_cards:
@@ -519,7 +561,11 @@ class DailyTaskSchedule:
 
     def _render_table(self, selected_groups, groups_with_entries):
         self.hour_entries = {}
-        for entry in self.entries:
+        status_sort = self.status_filter.value
+        entries = self.entries
+        if status_sort in ("incomplete_first", "complete_first"):
+            entries = sorted(entries, key=lambda entry: entry.completed, reverse=status_sort == "complete_first")
+        for entry in entries:
             for hour in entry.hours_on(self.day):
                 self.hour_entries.setdefault((hour, entry.group), []).append(entry)
         table_width = self.width - 2 * (self.PANEL_PADDING + self.PANEL_BORDER_WIDTH)
@@ -556,9 +602,11 @@ class DailyTaskSchedule:
                         f"Ещё {len(entries) - self.CELL_PREVIEW_LIMIT}", tooltip="Все дела за этот час",
                         on_click=lambda _, h=hour, g=group: self.show_hour(h, g),
                     ))
-                cells.append(self._cell(
+                cell = self._cell(
                     ft.Column(controls, spacing=6, tight=True), column_widths[group], data=(hour, group),
-                ))
+                )
+                cell.on_click = lambda event, h=hour, g=group: self.open_new_task(event, hour=h, group_id=g)
+                cells.append(cell)
             rows.append(ft.Row(cells, spacing=0, intrinsic_height=True,
                                vertical_alignment=ft.CrossAxisAlignment.STRETCH, data=hour))
         self.grid.controls = rows

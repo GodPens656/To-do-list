@@ -114,7 +114,7 @@ class TaskSchedule:
     DAY_PAGE_SIZE = 40
     TODAY_SCROLL_KEY = ft.ScrollKey("schedule-today")
 
-    def __init__(self, front, *, back_tooltip="Назад к расписаниям", day=None, group_id=""):
+    def __init__(self, front, *, back_tooltip="Назад к расписаниям", day=None, group_id="", status_sort=None):
         self.front = front
         self.libs = front.libs
         self.colors = self.libs.colors
@@ -182,7 +182,7 @@ class TaskSchedule:
         self.mode_switch = schedule_mode_switch(
             self.libs, "month", lambda: front.open_day_schedule(
                 day=self.selected_day, group_id=self.group_filter.value,
-                back_tooltip=back_tooltip, replace=True,
+                back_tooltip=back_tooltip, status_sort=status_sort, replace=True,
             ),
         )
         navigation = ft.Row(
@@ -238,8 +238,12 @@ class TaskSchedule:
 
     def show_day(self, day):
         """Build only one page of a busy day, including events beyond the preview."""
-        entries = self.entries.get(day, [])
+        entries = self._entries_for_day(day)
         show_schedule_entries(self, lambda: entries, f"Дела · {day:%d.%m.%Y}", f"schedule-day-{day}")
+
+    def _entries_for_day(self, day):
+        return sorted(self.entries.get(day, []),
+                      key=lambda entry: (entry.execution_start is None, entry.execution_start))
 
     def select_day(self, day):
         if not 1900 <= day.year <= 9998:
@@ -300,7 +304,7 @@ class TaskSchedule:
             for name in SHORT_WEEKDAYS
         ], spacing=2), *[ft.Row([self._day_button(day) for day in week], spacing=2) for week in weeks]]
         day = self.selected_day
-        entries = self.entries.get(day, [])
+        entries = self._entries_for_day(day)
         self.day_listing.controls = [ft.Text(
             f"{day:%d.%m.%Y} · {WEEKDAYS[day.weekday()]}",
             size=self.libs.text_size(16), color=self.colors["TxtColor"], weight=ft.FontWeight.W_600,
@@ -359,7 +363,7 @@ class TaskSchedule:
                 current = day == self.today
                 selected = day == self.selected_day
                 in_month = day.month == self.month.month
-                entries = self.entries.get(day, [])
+                entries = self._entries_for_day(day)
                 day_header = ft.Row([
                     ft.Container(
                         ft.Text(str(day.day), size=self.libs.text_size(13),

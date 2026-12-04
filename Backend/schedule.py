@@ -15,6 +15,7 @@ class ScheduleEntry:
     task_id: str
     completed: bool = False
     detail: str = ""
+    execution_start: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -162,7 +163,7 @@ def build_schedule(data, start, end, today, generated_deadline, group_id=None):
         return (isinstance(item, dict) and
                 (group_id is None or (item.get("group") or "default") == group_id))
 
-    def add(item, when, kind, detail=""):
+    def add(item, when, kind, detail="", *, execution_start=None):
         if when is None or not start <= when <= end:
             return
         name = str(item.get("name") or "").replace("{N}", "\n")
@@ -171,7 +172,7 @@ def build_schedule(data, start, end, today, generated_deadline, group_id=None):
             return
         days.setdefault(when, []).append(ScheduleEntry(
             when, name, kind, group, item.get("id", ""),
-            bool(item.get("status", False)), detail,
+            bool(item.get("status", False)), detail, execution_start=execution_start,
         ))
         shown.add((when, item.get("id")))
 
@@ -197,7 +198,8 @@ def build_schedule(data, start, end, today, generated_deadline, group_id=None):
                     day = date.fromordinal(ordinal)
                     begin_format = "%H:%M" if day == begins.date() else "%d.%m %H:%M"
                     end_format = "%H:%M" if day == finishes.date() else "%d.%m %H:%M"
-                    add(item, day, "execution_period", f"{begins:{begin_format}}–{finishes:{end_format}}")
+                    add(item, day, "execution_period", f"{begins:{begin_format}}–{finishes:{end_format}}",
+                        execution_start=begins)
         deadline = parse_date(item.get("deadline"))
         if deadline and item.get("info_type", "deadline") == "deadline":
             actual_deadlines.add((item.get("name"), group, deadline))

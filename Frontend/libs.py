@@ -260,6 +260,17 @@ class Fr_Libs:
         """Список для горизонтального Row: поле и меню занимают его ширину."""
         return ft.Dropdown(expand=True, expanded_insets=0, **kwargs)
 
+    def create_task_status_filter(self, value=None, **kwargs):
+        return ft.Dropdown(
+            value=value or "disabled",
+            options=[
+                ft.dropdown.Option(key="disabled", text="Отключено"),
+                ft.dropdown.Option(key="incomplete_first", text="Сначала невыполненные"),
+                ft.dropdown.Option(key="complete_first", text="Сначала выполненные"),
+            ],
+            **kwargs,
+        )
+
     def widgets_for_ask_task(
         self,
         ask,

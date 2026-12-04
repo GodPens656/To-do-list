@@ -201,12 +201,61 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(daily.day, day)
         self.assertEqual(daily.group_filter.value, work)
         self.assertEqual(len(front.screen_stack), 2)
+        daily.status_filter.value = "incomplete_first"
+        daily.status_filter.on_select(None)
         daily.mode_switch.selected = ["month"]
         daily.mode_switch.on_change(SimpleNamespace(control=daily.mode_switch))
         self.assertEqual(front.task_schedule.selected_day, day)
         self.assertEqual(front.task_schedule.group_filter.value, work)
+        month = front.task_schedule
+        month.mode_switch.selected = ["day"]
+        month.mode_switch.on_change(SimpleNamespace(control=month.mode_switch))
+        self.assertEqual(front.daily_schedule.status_filter.value, "incomplete_first")
+        daily = front.daily_schedule
+        daily.mode_switch.selected = ["month"]
+        daily.mode_switch.on_change(SimpleNamespace(control=daily.mode_switch))
         front.task_schedule.back.on_click(None)
         self.assertEqual(front.screen_stack, [front.main_cont])
+
+    def test_month_sorts_timed_tasks_by_start_in_day_preview_and_full_list(self):
+        day = date(2026, 10, 30)
+        tasks = (
+            ("А позднее дело", f"{day}T16:30", f"{day}T17:00", False),
+            ("Я утреннее дело", f"{day}T08:30", f"{day}T09:00", True),
+            ("Ночное дело", f"{TODAY}T23:00", f"{day}T01:00", False),
+            ("Обеденное дело", f"{day}T12:00", f"{day}T13:00", False),
+        )
+        expected = ["Ночное дело", "Я утреннее дело", "Обеденное дело", "А позднее дело", "Дедлайн"]
+        for phone, width in ((True, 360), (False, 600), (False, 1100)):
+            with self.subTest(phone=phone, width=width):
+                front = make_front(phone=phone)
+                front.page.width = width
+                for name, start, end, completed in tasks:
+                    task_id = front.back.saveB(name, info_type="execution_period",
+                                               execution_start=start, execution_end=end)
+                    if completed:
+                        front.back.redact_statusB(task_id, True)
+                front.back.saveB("Дедлайн", deadline="30-10-2026", info_type="deadline")
+                front.show_groups()
+                front.open_month_schedule(day=TODAY)
+                month = front.task_schedule
+                month.DAY_PAGE_SIZE = 3
+
+                day_cell = next(cell for row in month.grid.controls[1:]
+                                for cell in row.controls if cell.data == day)
+                if month.compact:
+                    day_cell.on_click(None)
+                    preview = month.day_listing.controls
+                else:
+                    preview = day_cell.content.controls
+                self.assertEqual([card.data.name for card in preview if card.data], expected[:3])
+
+                preview[-1].on_click(None)
+                dialog = front.page.show_dialog.call_args.args[0]
+                listing, pager = dialog.content.content.controls
+                self.assertEqual([card.data.name for card in listing.controls], expected[:3])
+                pager.controls[-1].on_click(None)
+                self.assertEqual([card.data.name for card in listing.controls], expected[3:])
 
     def test_native_calendar_uses_a_view_and_returns_to_settings(self):
         async def navigate(phone):

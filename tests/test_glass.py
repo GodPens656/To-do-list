@@ -250,8 +250,10 @@ class MobileGlassTests(unittest.TestCase):
 
     def assert_overlay(self, screen, list_container, scrollable, toolbar, *, framed=False):
         stack = next(c for c in self.walk(screen) if isinstance(c, ft.Stack))
-        self.assertIs(stack.controls[0], list_container)
-        self.assertEqual(list_container.bottom, 0)
+        list_area = stack.controls[0]
+        self.assertIs(list_area.content if isinstance(list_area, ft.GestureDetector) else list_area,
+                      list_container)
+        self.assertEqual(list_area.bottom, 0)
         self.assertIsNone(list_container.bgcolor)
         if framed:
             self.assertIsNotNone(list_container.gradient)

@@ -157,11 +157,10 @@ class DailyTaskSchedule:
         )
         self.summary = ft.Text(size=self.libs.text_size(12), color=self.colors["MutedColor"])
         self.empty = ft.Text(size=self.libs.text_size(13), color=self.colors["MutedColor"])
-        self.listing = ft.Column(spacing=8, scroll=ft.ScrollMode.AUTO)
+        self.listing = ft.Column(spacing=8, scroll=None if front.phone else ft.ScrollMode.AUTO)
         self.grid = ft.Column(spacing=0, tight=True)
         self.grid._nd_glass_disabled = True
         self.table = ft.Row([self.grid], scroll=ft.ScrollMode.AUTO, spacing=0)
-        self.table_view = ft.Column([self.table], scroll=ft.ScrollMode.AUTO, spacing=0)
         self.body = ft.Container(content=self.listing, expand=True)
         navigation = ft.Row(
             [self.date_title, self.previous, self.next, self.today_button],
@@ -185,7 +184,6 @@ class DailyTaskSchedule:
             border=ft.Border.all(self.PANEL_BORDER_WIDTH, self.colors["SoftBorderColor"]),
         )
         self.screen_content = self.content
-        self.list_bottom_space = None
         if front.phone:
             self.undo_button = self.libs.create_style_button("Отмена", ft.Icons.UNDO_ROUNDED)
             self.undo_button.tooltip = "Отменить последнее действие"
@@ -200,9 +198,7 @@ class DailyTaskSchedule:
             if self.libs.glass_mobile:
                 bottom = 16
                 inset = self.libs.MOBILE_TOOLBAR_BUTTON_HEIGHT + 2 * panel.padding + bottom
-                self.list_bottom_space = ft.Container(height=inset)
-                self.layout.controls.append(self.list_bottom_space)
-                self.table_view.controls.append(ft.Container(height=inset))
+                self.layout.controls.append(ft.Container(height=inset))
                 self.content.expand = None
                 self.screen_content = ft.Stack([
                     self.content, ft.Container(panel, left=10, right=10, bottom=bottom),
@@ -215,13 +211,10 @@ class DailyTaskSchedule:
 
     def _layout_view(self):
         show_table = self.view_switch.selected == ["table"]
-        self.body.content = self.table_view if show_table else self.listing
-        scroll_together = self.front.phone and not show_table
+        self.body.content = self.table if show_table else self.listing
+        scroll_together = self.front.phone or show_table
         self.layout.scroll = ft.ScrollMode.AUTO if scroll_together else None
         self.body.expand = None if scroll_together else True
-        self.listing.scroll = None if scroll_together else ft.ScrollMode.AUTO
-        if self.list_bottom_space is not None:
-            self.list_bottom_space.visible = scroll_together
 
     def switch_view(self, _):
         self._layout_view()

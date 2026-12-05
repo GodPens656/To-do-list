@@ -17,6 +17,14 @@ class GroupTabsTests(unittest.TestCase):
         )
         front.group_tabs.on_change(Mock(control=front.group_tabs))
 
+    def swipe(self, front, dx, dy=0, kind=ft.PointerDeviceType.TOUCH):
+        area = next(control for control in walk_controls(front.main_cont)
+                    if isinstance(control, ft.GestureDetector) and control.content is front.tasks_cont)
+        area.on_horizontal_drag_start(Mock(kind=kind, global_position=ft.Offset(200, 300)))
+        area.on_horizontal_drag_end(Mock(global_position=ft.Offset(200 + dx, 300 + dy)))
+        self.assertEqual(front.group_tab_bar.tabs[front.group_tabs.selected_index].data,
+                         front.current_group_id)
+
     def test_tabs_are_above_tasks_with_management_and_add_buttons(self):
         for phone in (False, True):
             with self.subTest(phone=phone):
@@ -73,6 +81,37 @@ class GroupTabsTests(unittest.TestCase):
 
         self.select(front, ALL_TASKS_GROUP_ID)
         self.assertIsNone(icon.color)
+
+    def test_mobile_swipe_switches_one_group_and_stops_at_the_ends(self):
+        front = make_front(phone=True)
+        front._update_control = Mock()
+        work = front.back.create_group("Работа")
+        notes = front.back.create_group("Идеи", group_type="notes")
+        front.back.set_group_default_filter(work, "priority_desc", "complete_first")
+        front.show_groups()
+        front.apply_search_filter("старый поиск")
+
+        self.swipe(front, -20)
+        self.swipe(front, -90, 150)
+        self.swipe(front, -100, kind=ft.PointerDeviceType.MOUSE)
+        self.assertEqual(front.current_group_id, "default")
+        self.swipe(front, -100)
+        self.assertEqual(front.current_group_id, work)
+        self.assertEqual(front.current_search, "")
+        self.assertEqual((front.current_sort, front.current_status_sort),
+                         ("priority_desc", "complete_first"))
+        self.swipe(front, -100)
+        self.assertEqual(front.current_group_id, notes)
+        self.assertTrue(front._notes_group)
+        self.swipe(front, -100)
+        self.assertEqual(front.current_group_id, notes)
+        self.swipe(front, 100)
+        self.assertEqual(front.current_group_id, work)
+        self.swipe(front, 100)
+        self.swipe(front, 100)
+        self.swipe(front, 100)
+        self.assertEqual(front.current_group_id, ALL_TASKS_GROUP_ID)
+        self.assertEqual(front.screen_stack, [front.main_cont])
 
     def test_add_button_creates_and_selects_group_and_cancel_keeps_selection(self):
         front = make_front()
@@ -141,15 +180,17 @@ class GroupTabsTests(unittest.TestCase):
             front._update_control = Mock()
             group_id = front.back.create_group("Работа")
             front.show_groups()
-            self.select(front, group_id)
-            self.select(front, "default")
+            self.swipe(front, -100)
+            self.assertEqual(front.current_group_id, group_id)
+            self.swipe(front, 100)
+            self.assertEqual(front.current_group_id, "default")
             self.assertEqual(front.page.views, [front.root_view])
-            self.assertEqual(front.root_view.controls, [front.main_cont])
+            self.assertEqual(front.wallpaper.view_controls(front.root_view), [front.main_cont])
             front.open_group_management()
             self.assertEqual(len(front.page.views), 2)
             front.close_page()
             self.assertEqual(front.page.views, [front.root_view])
-            self.assertEqual(front.root_view.controls, [front.main_cont])
+            self.assertEqual(front.wallpaper.view_controls(front.root_view), [front.main_cont])
             await asyncio.sleep(0)
         asyncio.run(exercise())
 

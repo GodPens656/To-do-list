@@ -345,25 +345,20 @@ class DailyScheduleUiTests(unittest.TestCase):
                 select_view(schedule, "list")
                 self.assertEqual(schedule._focus_card.data.task_id, upcoming)
 
-    def test_mobile_list_scrolls_its_filters_with_cards_and_uses_the_standard_footer(self):
+    def test_mobile_list_and_table_scroll_their_filters_and_use_the_standard_footer(self):
         for effect in ("liquid_glass_half", "none"):
             with self.subTest(effect=effect), patch("Frontend.daily_schedule.local_now", return_value=NOW):
                 front = make_front(phone=True, effect=effect)
                 front.back.saveB("Встреча", **PERIOD)
                 schedule = DailyTaskSchedule(front)
-                self.assertEqual(schedule.layout.scroll, ft.ScrollMode.AUTO)
-                self.assertIn(schedule.group_filter, list(walk_controls(schedule.layout)))
-                self.assertIn(schedule.status_filter, list(walk_controls(schedule.layout)))
-                self.assertIn(schedule.listing, list(walk_controls(schedule.layout)))
-                self.assertIsNone(schedule.body.expand)
                 self.assertIsNone(schedule.listing.scroll)
                 self.assertIsNone(schedule._focus_card)
-                self.assertNotIn(schedule.add_task_button, list(walk_controls(schedule.layout)))
+                self.assertEqual(schedule.table.scroll, ft.ScrollMode.AUTO)
                 footer = schedule.screen_content.controls[-1]
                 if effect == "liquid_glass_half":
                     self.assertIsInstance(schedule.screen_content, ft.Stack)
                     self.assertIsNotNone(footer.bottom)
-                    self.assertTrue(schedule.list_bottom_space.visible)
+                    self.assertGreater(schedule.layout.controls[-1].height, schedule.undo_button.height)
                 else:
                     self.assertIsInstance(schedule.screen_content, ft.Column)
                     self.assertIsNone(footer.bottom)
@@ -371,12 +366,16 @@ class DailyScheduleUiTests(unittest.TestCase):
                 self.assertIn(schedule.add_task_button, footer_controls)
                 self.assertIn(schedule.undo_button, footer_controls)
 
-                select_view(schedule, "table")
-                self.assertIsNone(schedule.layout.scroll)
-                self.assertTrue(schedule.body.expand)
-                self.assertEqual(schedule.table_view.scroll, ft.ScrollMode.AUTO)
-                select_view(schedule, "list")
-                self.assertEqual(schedule.layout.scroll, ft.ScrollMode.AUTO)
+                for view, body in (("list", schedule.listing), ("table", schedule.table), ("list", schedule.listing)):
+                    select_view(schedule, view)
+                    self.assertEqual(schedule.layout.scroll, ft.ScrollMode.AUTO)
+                    self.assertIsNone(schedule.body.expand)
+                    self.assertIs(schedule.body.content, body)
+                    controls = list(walk_controls(schedule.layout))
+                    for control in (body, schedule.date_title, schedule.mode_switch, schedule.view_switch,
+                                    schedule.group_filter, schedule.status_filter):
+                        self.assertIn(control, controls)
+                    self.assertNotIn(schedule.add_task_button, controls)
 
     def test_day_status_filter_groups_completed_tasks_across_list_sections(self):
         front = make_front(phone=True)
@@ -455,9 +454,14 @@ class DailyScheduleUiTests(unittest.TestCase):
             self.assertEqual(period_label(card).content.value, "29.10 23:30–01:00")
             self.assertIn("29.10 23:30–01:00", card.tooltip)
             select_view(schedule, "table")
-            self.assertIs(schedule.body.content, schedule.table_view)
+            self.assertIs(schedule.body.content, schedule.table)
+            self.assertEqual(schedule.layout.scroll, ft.ScrollMode.AUTO)
+            self.assertEqual(schedule.table.scroll, ft.ScrollMode.AUTO)
+            self.assertIsNone(schedule.body.expand)
             self.assertEqual(set(schedule.hour_entries), {(0, work)})
             select_view(schedule, "list")
+            self.assertIsNone(schedule.layout.scroll)
+            self.assertEqual(schedule.listing.scroll, ft.ScrollMode.AUTO)
             self.assertEqual(schedule.day, TODAY + timedelta(days=1))
             self.assertEqual(schedule.group_filter.value, work)
             self.assertEqual([card.data.name for card in agenda_cards(schedule)], ["Ночная работа"])

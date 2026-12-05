@@ -563,14 +563,16 @@ class Front(NotesMixin, ReorderingMixin):
             body = ft.Column([
                 self.task_overview,
                 self.libs.build_glass_body(
-                    self.tasks_cont, self.button_add_task, self.btns_cont, toolbar_actions=actions),
+                    self.tasks_cont, self.button_add_task, self.btns_cont, toolbar_actions=actions,
+                    wrap_list=self._wrap_task_group_swipe),
             ], expand=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         else:
             self.libs.configure_action_panel(
                 self.btns_cont, actions, self.action_panel_position, progress=progress)
+            task_area = self._wrap_task_group_swipe(self.tasks_cont) if self.phone else self.tasks_cont
             body = self.libs.dock_action_panel(
                 ft.Column([self.task_overview, *([search_row] if search_row is not None else []),
-                           self.tasks_cont], expand=True,
+                           task_area], expand=True,
                           horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
                 self.btns_cont, self.action_panel_position, scrollable=self.tasks_cont.content,
             )
@@ -2738,6 +2740,41 @@ class Front(NotesMixin, ReorderingMixin):
         self._refresh_group_management()
         self._update_control(self.main_cont)
 
+    def _wrap_task_group_swipe(self, content):
+        origin = None
+
+        def start(event):
+            nonlocal origin
+            origin = ((event.global_position, self.current_group_id)
+                      if event.kind == ft.PointerDeviceType.TOUCH else None)
+            ft.context.disable_auto_update()
+
+        def end(event):
+            nonlocal origin
+            swipe, origin = origin, None
+            ft.context.disable_auto_update()
+            if swipe is None or swipe[1] != self.current_group_id:
+                return
+            position, group_id = swipe
+            dx = event.global_position.x - position.x
+            dy = event.global_position.y - position.y
+            if abs(dx) >= 48 and abs(dx) > abs(dy):
+                self._step_group_tab(group_id, 1 if dx < 0 else -1)
+
+        detector = ft.GestureDetector(
+            content=content, expand=content.expand,
+            on_horizontal_drag_start=start, on_horizontal_drag_end=end,
+        )
+        content.expand = None
+        return detector
+
+    def _step_group_tab(self, group_id, direction):
+        group_ids = [tab.data for tab in self.group_tab_bar.tabs if tab.data is not None]
+        if group_id in group_ids:
+            index = group_ids.index(group_id) + direction
+            if 0 <= index < len(group_ids):
+                self._select_task_group(group_ids[index])
+
     def _on_group_tab_change(self, event):
         if self._app_locked:
             return
@@ -2750,7 +2787,10 @@ class Front(NotesMixin, ReorderingMixin):
             self._update_control(self.group_tabs)
             self._open_create_group()
             return
-        if group_id == self.current_group_id:
+        self._select_task_group(group_id)
+
+    def _select_task_group(self, group_id):
+        if self._app_locked or group_id == self.current_group_id:
             return
         self.current_group_id = group_id
         self.current_search = self.search_field.value = ""

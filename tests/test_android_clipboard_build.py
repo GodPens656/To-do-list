@@ -130,20 +130,30 @@ class AndroidClipboardBuildTests(unittest.TestCase):
                 parser.add_argument("--project")
 
             def handle(self, options):
-                calls.append((options.target, options.org, options.project))
+                calls.append((options.target, options.org, options.project, options.target_arch))
                 self.flutter_dir = test.project
                 test.write_manifest()  # Simulate Flet regenerating Android files.
                 self.run_flutter()
 
+            def add_flutter_command_args(self, args):
+                args.extend(["build", "apk"])
+
             def run_flutter(self):
                 test.assertEqual(test.provider().get(A + "authorities"), AUTHORITY)
-                calls.append("flutter build")
+                properties = (test.project / "android/gradle.properties").read_text()
+                test.assertIn("disable-abi-filtering=true", properties.splitlines())
+                args = ["flutter"]
+                self.add_flutter_command_args(args)
+                calls.append(args)
 
         build = ModuleType("flet_cli.commands.build")
         build.Command = FletBuildStub
         with patch.dict(sys.modules, {build.__name__: build}):
             main(["--org", "com.GodPens", "--project", "to_do"])
-        self.assertEqual(calls, [("apk", "com.GodPens", "to_do"), "flutter build"])
+        self.assertEqual(calls, [
+            ("apk", "com.GodPens", "to_do", ["arm64-v8a"]),
+            ["flutter", "build", "apk", "--target-platform=android-arm64"],
+        ])
 
     def test_notification_delivery_adds_receivers_and_desugaring_once(self):
         self.write_manifest()

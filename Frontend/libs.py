@@ -659,7 +659,7 @@ class Fr_Libs:
         glass_surface(container, self.theme, radius=40, mobile=self.glass_mobile)
 
     def build_glass_body(self, list_container, add_button, toolbar, *, scrollable=None,
-                         toolbar_actions=None):
+                         toolbar_actions=None, wrap_list=None):
         """Плавающие кнопки поверх списка, прокручиваемого до нижнего края."""
         if self.glass:
             list_container.bgcolor = None
@@ -670,7 +670,8 @@ class Fr_Libs:
             list_container.shadow = None
             list_container.foreground_decoration = None
         list_container.expand = None
-        list_container.left = list_container.top = list_container.right = list_container.bottom = 0
+        list_area = wrap_list(list_container) if wrap_list is not None else list_container
+        list_area.left = list_area.top = list_area.right = list_area.bottom = 0
         # This space belongs to the scrolling content, so cards pass behind the
         # menu and the last item can still be scrolled clear of both buttons.
         scrollable = scrollable if scrollable is not None else list_container.content
@@ -692,7 +693,7 @@ class Fr_Libs:
             )
         return self.host(
             content=ft.Stack([
-                list_container,
+                list_area,
                 floating_add,
                 ft.Container(content=toolbar, left=10, right=10, bottom=16),
             ], fit=ft.StackFit.EXPAND),

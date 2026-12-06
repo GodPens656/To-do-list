@@ -1,0 +1,228 @@
+package ru.diary.compose
+
+import android.Manifest
+import android.app.AlarmManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.provider.OpenableColumns
+import android.util.AtomicFile
+import android.view.ViewTreeObserver
+import android.webkit.MimeTypeMap
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import androidx.compose.runtime.Composable
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileNotFoundException
+
+@Composable
+internal actual fun DiaryBackHandler(platform: DiaryPlatform, enabled: Boolean, onBack: () -> Unit) {
+    BackHandler(enabled, onBack)
+}
+
+class MainActivity : ComponentActivity() {
+    private var openResult: CompletableDeferred<Uri?>? = null
+    private var saveResult: CompletableDeferred<Uri?>? = null
+    private val openDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { openResult?.complete(it) }
+    private val createDocument = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        saveResult?.complete(it.data?.data)
+    }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val platform = createPlatform()
+        var firstFrameReady = false
+        val root = window.decorView
+        root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (firstFrameReady) root.viewTreeObserver.removeOnPreDrawListener(this)
+                return firstFrameReady
+            }
+        })
+        setContent { DiaryApp(rememberDiaryController(platform)) { firstFrameReady = true } }
+    }
+
+    private fun createPlatform() = object : DiaryPlatform {
+        override val mobile = true
+        private val dataRoot = filesDir.resolve("diary")
+        private val setupMarker = dataRoot.resolve(".setup")
+        private val dropboxConfig = dataRoot.resolve("diary-config.json")
+        private val bundledSecret = dataRoot.resolve("secret.py")
+        override val needsSetup get() = !setupMarker.isFile && !dropboxConfig.isFile && !bundledSecret.isFile
+
+        init {
+            if (needsSetup && !installBundledConfig(dropboxConfig)) installBundledConfig(bundledSecret)
+        }
+
+        override suspend fun exchange(request: String): String = withContext(Dispatchers.IO) {
+            synchronized(pythonLock) {
+                dataRoot.mkdirs()
+                if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
+                Python.getInstance().getModule("diary_bridge").callAttr("request", dataRoot.absolutePath, true, request).toString()
+            }
+        }
+
+        override fun applyReminders(plan: ReminderPlan) = AndroidReminders.apply(this@MainActivity, plan)
+
+        override fun testReminder() {
+            requestNotificationPermission()
+            AndroidReminders.notify(this@MainActivity, listOf("Не забывайте о своих делах"))
+        }
+
+        override fun requestNotificationPermission() {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+
+        override fun requestInitialNotificationPermission() {
+            val preferences = getSharedPreferences("diary-permissions", MODE_PRIVATE)
+            if (!preferences.getBoolean("notifications-requested", false)) {
+                preferences.edit().putBoolean("notifications-requested", true).apply()
+                requestNotificationPermission()
+            }
+        }
+
+        override fun requestExactAlarmPermission() {
+            if (Build.VERSION.SDK_INT >= 31 && !getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {
+                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+            }
+        }
+
+        override fun openBatterySettings() {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
+
+        override suspend fun pickFile(mime: String): LocalFile? {
+            if (openResult != null) return null
+            val result = CompletableDeferred<Uri?>()
+            openResult = result
+            return try {
+                openDocument.launch(arrayOf(mime))
+                result.await()?.let { importUri(it) }
+            } finally { openResult = null }
+        }
+
+        override suspend fun saveFile(mime: String, name: String, from: LocalFile) {
+            if (saveResult != null) return
+            val result = CompletableDeferred<Uri?>()
+            saveResult = result
+            try {
+                createDocument.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mime)
+                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, name))
+                val target = result.await() ?: return
+                withContext(Dispatchers.IO) {
+                    contentResolver.openOutputStream(target)?.use { out -> File(from.path).inputStream().use { it.copyTo(out) } }
+                        ?: error("Не удалось открыть выбранный файл.")
+                }
+            } finally { saveResult = null }
+        }
+
+        override suspend fun temporaryFile(name: String): LocalFile = withContext(Dispatchers.IO) {
+            createTemporary(name)
+        }
+        override suspend fun readFile(file: LocalFile) = withContext(Dispatchers.IO) { File(file.path).readBytes() }
+
+        override suspend fun copyFile(file: LocalFile, picture: LocalFile?) {
+            val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.files", File((picture ?: file).path))
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(contentResolver, file.name, uri))
+        }
+
+        override suspend fun clipboardFiles(): List<LocalFile> {
+            val clipboard = getSystemService(ClipboardManager::class.java).primaryClip ?: return emptyList()
+            return (0 until clipboard.itemCount).mapNotNull { index -> clipboard.getItemAt(index).uri?.let { importUri(it) } }
+        }
+
+        override suspend fun clipboardText(): String =
+            getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+
+        override suspend fun copyText(value: String) {
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Дневник", value))
+        }
+
+        override suspend fun openFile(file: LocalFile) {
+            val path = File(file.path)
+            val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.files", path)
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(path.extension.lowercase()) ?: "*/*"
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(view, "Открыть в другом приложении"))
+        }
+
+        override suspend fun configureDropbox(file: LocalFile?) = withContext(Dispatchers.IO) {
+            dataRoot.mkdirs()
+            if (file != null) {
+                require(File(file.path).length() in 1..16_384) { "Некорректный файл конфигурации Dropbox." }
+                val config = diaryJson.parseToJsonElement(File(file.path).readText().trimStart('\uFEFF'))
+                validateDropboxConfig(config)
+                File(file.path).copyTo(dropboxConfig, overwrite = true)
+            }
+            setupMarker.createNewFile()
+            Unit
+        }
+    }
+
+    private fun installBundledConfig(destination: File): Boolean {
+        val bundled = try {
+            assets.open(destination.name)
+        } catch (_: FileNotFoundException) {
+            return false
+        }
+        bundled.use { input ->
+            val config = AtomicFile(destination)
+            val output = config.startWrite()
+            try {
+                input.copyTo(output)
+                config.finishWrite(output)
+            } catch (error: Throwable) {
+                config.failWrite(output)
+                throw error
+            }
+        }
+        return true
+    }
+
+    private fun createTemporary(name: String): LocalFile {
+        val safeName = name.substringAfterLast('/').substringAfterLast('\\').takeIf { it.isNotBlank() && it !in setOf(".", "..") } ?: "attachment"
+        val parent = cacheDir.resolve("diary-files").apply { mkdirs() }
+        val folder = java.nio.file.Files.createTempDirectory(parent.toPath(), "file-").toFile()
+        return LocalFile(safeName, folder.resolve(safeName).absolutePath)
+    }
+
+    private suspend fun importUri(uri: Uri): LocalFile = withContext(Dispatchers.IO) {
+        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "attachment"
+        val file = createTemporary(name)
+        contentResolver.openInputStream(uri)?.use { input ->
+            File(file.path).outputStream().use { output ->
+                val buffer = ByteArray(8192)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    require(total <= 256L * 1024 * 1024) { "Файл слишком большой." }
+                    output.write(buffer, 0, read)
+                }
+            }
+        } ?: error("Не удалось прочитать выбранный файл.")
+        file
+    }
+
+    private companion object {
+        val pythonLock = Any()
+    }
+}

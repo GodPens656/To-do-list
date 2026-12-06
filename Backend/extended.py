@@ -23,15 +23,18 @@ from .crypto import (
     write_bytes as write_encrypted_bytes,
     write_text as write_encrypted_text,
 )
-from Frontend.theme import (
+from .preferences import (
     normalize_button_background_mode,
     normalize_custom_color,
     normalize_theme_effect,
     normalize_theme_style,
+    normalize_font_family,
+    normalize_font_size,
+    normalize_action_panel_position,
+    normalize_group_panel_position,
+    normalize_wallpaper,
+    normalize_wallpaper_intensity,
 )
-from Frontend.typography import normalize_font_family, normalize_font_size
-from Frontend.layout import normalize_action_panel_position, normalize_group_panel_position
-from Frontend.wallpaper import normalize_wallpaper, normalize_wallpaper_intensity
 
 class Backend2:
     CUSTOM_ICON_NAMES = (
@@ -228,6 +231,7 @@ class Backend2:
 
     def _cache_custom_icons_for_page(self, icons):
         """Готовит байты для native и data URI для браузерного клиента."""
+        self.custom_icons = icons
         if self.page is None:
             return
         self.page._nd_custom_icons = icons
@@ -237,6 +241,8 @@ class Backend2:
         }
 
     def has_custom_icon_pack(self):
+        if self.page is None:
+            return bool(getattr(self, "custom_icons", {}))
         return bool(getattr(self.page, "_nd_custom_icons", {}))
 
     def install_custom_icon_pack(self, archive_data):

@@ -3,7 +3,7 @@ import flet as ft
 from Backend.execution_period import describe_execution_period, execution_period_bounds
 from .controls import SurfaceHost
 from .execution_period import ExecutionPeriodColor
-from datetime import datetime
+from Backend.schedule import parse_date
 from .theme import get_theme_colors
 from .libs import Fr_Libs
 from .attachments import attachment_controls
@@ -177,22 +177,8 @@ class Utils:
                     color=self.colors["MutedColor"],
                 ))
         if info_type == "deadline" and deadline:
-            deadline_color = ft.Colors.with_opacity(0.75, self.TxtColor)
-            try:
-                days_left = (
-                    datetime.strptime(deadline, "%d-%m-%Y").date()
-                    - local_today(self.back.web, self.back.page)
-                ).days
-                if days_left <= 1:
-                    deadline_color = self.colors["DangerColor"]
-                elif days_left <= 2:
-                    deadline_color = self.colors["WarnTextColor"]
-                elif days_left <= 3:
-                    deadline_color = self.colors["SuccessColor"]
-            except (TypeError, ValueError):
-                pass
             details.append(self._task_badge(
-                ft.Icons.SCHEDULE_ROUNDED, f"До {deadline}", deadline_color,
+                ft.Icons.SCHEDULE_ROUNDED, f"До {deadline}", self.deadline_color(parse_date(deadline)),
             ))
         if info_type == "priority":
             priority_color = {
@@ -298,6 +284,17 @@ class Utils:
         row_with_task._nd_glass_card = "task" if show_checkbox else "note"
         row_with_task._nd_reorder_area = text_container
         return [row_with_task, delete, redact, taskW, checkbox]
+
+    def deadline_color(self, deadline):
+        if deadline is not None:
+            days_left = (deadline - local_today(self.back.web, self.back.page)).days
+            if days_left <= 1:
+                return self.colors["DangerColor"]
+            if days_left == 2:
+                return self.colors["WarnTextColor"]
+            if days_left == 3:
+                return self.colors["SuccessColor"]
+        return ft.Colors.with_opacity(0.75, self.TxtColor)
 
     def _task_badge(self, icon, text, color):
         return _TaskBadge(icon, text, color, self.libs.text_size(12))

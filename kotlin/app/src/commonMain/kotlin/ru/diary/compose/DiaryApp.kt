@@ -1,0 +1,497 @@
+package ru.diary.compose
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+
+internal class DiaryController(
+    val platform: DiaryPlatform,
+    private val scope: CoroutineScope,
+) {
+    val messages = SnackbarHostState()
+    var state by mutableStateOf<DiaryState?>(null)
+        private set
+    var ready by mutableStateOf(!platform.needsSetup)
+        private set
+    var startupAppearance by mutableStateOf<DiaryState?>(null)
+        private set
+    var loadingPage by mutableStateOf(false)
+        private set
+    private var pendingWork by mutableIntStateOf(0)
+    val busy get() = pendingWork > 0
+    var failure by mutableStateOf("")
+        private set
+    val firstFrameReady get() = !ready || state != null || loadingPage || failure.isNotEmpty()
+    var editor by mutableStateOf<EditorData?>(null)
+    var alert by mutableStateOf<Confirmation?>(null)
+    var image by mutableStateOf<AttachmentPreview?>(null)
+    var availableUpdate by mutableStateOf<JsonObject?>(null)
+    var customIcons by mutableStateOf<Map<String, String>>(emptyMap())
+    var activeGroup by mutableStateOf(ALL_TASKS)
+    val filters = mutableStateMapOf<String, TaskFilter>()
+    private val awardQueue = mutableStateListOf<AchievementFeedback>()
+    val award get() = awardQueue.firstOrNull()
+    var wallpaperPreview by mutableStateOf<Int?>(null)
+    private val serial = Mutex()
+    private var loadingGameRecord = 0
+    val routes = mutableStateListOf("home")
+    val page get() = routes.last()
+
+    fun open(page: String) { routes.add(page) }
+    fun back() {
+        when {
+            image != null -> image = null
+            alert != null -> alert = null
+            editor != null -> editor = null
+            routes.size > 1 -> routes.removeAt(routes.lastIndex)
+        }
+    }
+
+    fun notify(message: String) { scope.launch { messages.showSnackbar(message) } }
+
+    fun work(showLoading: Boolean = false, action: suspend () -> Unit) {
+        scope.launch {
+            pendingWork++
+            try {
+                serial.withLock {
+                    loadingPage = showLoading && state?.settings?.flag("load_screen", true) == true
+                    try {
+                        action()
+                        failure = ""
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        val reason = error.message ?: "Не удалось выполнить операцию."
+                        if (state == null) failure = reason else notify(reason)
+                    } finally {
+                        loadingPage = false
+                    }
+                }
+            } finally {
+                pendingWork--
+            }
+        }
+    }
+
+    suspend fun refreshInBackground() {
+        if (busy || !serial.tryLock()) return
+        try {
+            val result = withContext(Dispatchers.Default) { readState("background_refresh") }
+            applyState(result, "background_refresh")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            println("Не удалось выполнить фоновое обновление: ${error::class.simpleName}")
+        } finally {
+            serial.unlock()
+        }
+    }
+
+    private suspend fun readState(action: String, vararg fields: Pair<String, Any?>): DiaryState =
+        diaryJson.decodeFromJsonElement(platform.call(action, *fields))
+
+    suspend fun update(action: String = "snapshot", vararg fields: Pair<String, Any?>) {
+        applyState(readState(action, *fields), action)
+    }
+
+    private suspend fun applyState(result: DiaryState, action: String) {
+        val old = state
+        state = result
+        if (!result.locked) {
+            val reminders = result.reminders()
+            if (old?.reminders() != reminders) platform.applyReminders(reminders)
+            if (result.settings.value("icon_pack") == "custom" &&
+                (old?.settings?.value("icon_pack") != "custom" || result.iconRevision != old.iconRevision)) {
+                customIcons = platform.call("icons").jsonObject.mapValues { (_, value) -> value.jsonPrimitive.content }
+            }
+            if (old != null && !old.locked && action == "toggle") {
+                val oldAwards = (old.achievements["awards"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+                    .filter { it.flag("unlocked") }.map { it.value("id") }.toSet()
+                val unlocked = (result.achievements["awards"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+                    .filter { it.flag("unlocked") && it.value("id") !in oldAwards }
+                val oldPoints = old.achievements.value("points").toIntOrNull() ?: 0
+                val points = result.achievements.value("points").toIntOrNull() ?: 0
+                if (points != oldPoints || unlocked.isNotEmpty()) {
+                    awardQueue.add(AchievementFeedback(unlocked.map { it.value("title") }, points - oldPoints, points))
+                }
+            }
+            if (action == "achievement_reset") awardQueue.clear()
+            if (loadingGameRecord > 0) {
+                val record = loadingGameRecord
+                loadingGameRecord = 0
+                if (record > (result.achievements.value("best_card_streak").toIntOrNull() ?: 0)) {
+                    update("game_record", "streak" to record)
+                }
+            }
+        }
+    }
+
+    fun perform(action: String, vararg fields: Pair<String, Any?>) = work { update(action, *fields) }
+    fun refresh() = work(showLoading = true) {
+        update(if (state?.cloudConfigured == true) "sync" else "snapshot")
+    }
+    fun dismissAward() { if (awardQueue.isNotEmpty()) awardQueue.removeAt(0) }
+    fun start() = work {
+        startupAppearance = diaryJson.decodeFromJsonElement<DiaryState>(platform.call("startup_preferences"))
+        loadingPage = startupAppearance?.settings?.flag("load_screen", true) == true
+        update()
+    }
+    fun settings(name: String, value: Any) = perform("setting", "name" to name, "value" to value)
+    fun checkUpdate(manual: Boolean = false) {
+        scope.launch {
+            runCatching { platform.call("app_update") as? JsonObject }.onSuccess {
+                availableUpdate = it
+                if (manual && it == null) notify("Установлена последняя версия.")
+            }.onFailure {
+                if (it is CancellationException) throw it
+                if (manual) notify(it.message ?: "Не удалось проверить обновления.")
+            }
+        }
+    }
+    fun recordGame(streak: Int) {
+        val saved = state?.achievements?.value("best_card_streak")?.toIntOrNull() ?: 0
+        if (state == null || loadingPage) loadingGameRecord = maxOf(loadingGameRecord, streak)
+        else if (streak > saved) perform("game_record", "streak" to streak)
+    }
+    fun setup(local: Boolean) = work {
+        if (local) platform.configureDropbox(null)
+        else platform.configureDropbox(platform.pickFile("application/json") ?: return@work)
+        ready = true
+    }
+
+    fun archive(write: Boolean) = work {
+        if (write) {
+            val file = platform.temporaryFile("Дневник.zip")
+            update("file", "operation" to "export", "path" to file.path)
+            platform.saveFile("application/zip", file.name, file)
+        } else {
+            val file = platform.pickFile("application/zip") ?: return@work
+            alert = Confirmation("Восстановить из ZIP?", "Текущие записи будут заменены данными из выбранного архива.") {
+                perform("file", "operation" to "import", "path" to file.path)
+            }
+        }
+    }
+    fun previewAttachment(attachment: AttachmentLink) = work {
+        image = AttachmentPreview(attachment, platform.attachmentFile(attachment, "preview"))
+    }
+
+    fun useAttachment(attachment: AttachmentLink, action: AttachmentAction, edit: JsonObject? = null,
+                      copied: (() -> Unit)? = null) = work {
+        val file = platform.attachmentFile(attachment, edit = edit)
+        when (action) {
+            AttachmentAction.SAVE -> platform.saveFile("*/*", file.name, file)
+            AttachmentAction.OPEN -> platform.openFile(file)
+            AttachmentAction.COPY -> {
+                val picture = if (attachment.isImage) platform.attachmentFile(attachment, "clipboard_image", edit) else null
+                platform.copyFile(file, picture)
+                if (copied != null) copied() else notify("Файл скопирован в буфер обмена")
+            }
+        }
+    }
+}
+
+internal data class Confirmation(val title: String, val text: String, val accept: () -> Unit)
+internal data class AchievementFeedback(val titles: List<String>, val delta: Int, val total: Int)
+private data class DiaryRoute(val page: String, val depth: Int, val editor: EditorData?)
+
+@Composable
+internal fun rememberDiaryController(platform: DiaryPlatform): DiaryController {
+    val scope = rememberCoroutineScope()
+    val controller = remember(platform, scope) { DiaryController(platform, scope) }
+    LaunchedEffect(controller.ready) {
+        if (controller.ready && controller.state == null) controller.start()
+    }
+    return controller
+}
+
+@Composable
+internal fun DiaryApp(controller: DiaryController, onFirstFrameReady: () -> Unit = {}) {
+    val platform = controller.platform
+    val state = controller.state ?: controller.startupAppearance ?: DiaryState()
+    val saveable = rememberSaveableStateHolder()
+    val feedback = controller.award
+    LaunchedEffect(feedback) {
+        if (feedback != null) {
+            delay(if (feedback.titles.isEmpty()) 3_500 else 6_000)
+            controller.dismissAward()
+        }
+    }
+    LaunchedEffect(state.locked, state.version) {
+        if (state.version.isNotEmpty() && !state.locked) {
+            if (state.settings.flag("notifications_enabled")) platform.requestInitialNotificationPermission()
+            controller.checkUpdate()
+        }
+    }
+    LaunchedEffect(state.locked, state.version) {
+        if (state.version.isEmpty() || state.locked) return@LaunchedEffect
+        while (true) {
+            delay(10 * 60_000L)
+            controller.refreshInBackground()
+        }
+    }
+    DiaryBackHandler(platform, !controller.loadingPage &&
+        (controller.routes.size > 1 || controller.editor != null || controller.alert != null || controller.image != null)) {
+        controller.back()
+    }
+    if (!controller.firstFrameReady) return
+    SideEffect(onFirstFrameReady)
+    DiaryTheme(state, platform.mobile) {
+        CompositionLocalProvider(LocalCustomIcons provides controller.customIcons) {
+            DiaryBackdrop(state.settings, controller.wallpaperPreview) {
+                Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+                    when {
+                        !controller.ready -> Startup(controller)
+                        controller.loadingPage -> LoadingPage(onCatch = controller::recordGame)
+                        controller.state == null -> if (controller.failure.isNotEmpty()) LoadingPage(
+                            error = controller.failure, retry = controller::start, onCatch = controller::recordGame)
+                        state.locked -> Unlock(controller)
+                        else -> {
+                            val animated = state.settings.flag("dialog_animations", true)
+                            val route = DiaryRoute(controller.page, controller.routes.size + if (controller.editor == null) 0 else 1, controller.editor)
+                            AnimatedContent(route, modifier = Modifier.fillMaxSize(), transitionSpec = {
+                                val direction = if (targetState.depth < initialState.depth) -1 else 1
+                                if (animated) (fadeIn(tween(190)) + slideInHorizontally(tween(230)) { direction * it / 12 })
+                                    .togetherWith(fadeOut(tween(140)) + slideOutHorizontally(tween(190)) { -direction * it / 16 })
+                                    .using(SizeTransform(clip = false))
+                                else EnterTransition.None togetherWith ExitTransition.None
+                            }, label = "Экраны Дневника") { screen ->
+                                if (screen.editor != null) EditEntryScreen(controller, state, screen.editor)
+                                else {
+                                    saveable.SaveableStateProvider(screen.page) {
+                                        when (screen.page) {
+                                            "home" -> HomePage(controller, state)
+                                            "filter" -> TaskFilterScreen(controller, state)
+                                            "calendar", "calendar_month" -> CalendarPage(controller, state, screen.page == "calendar_month")
+                                            "repeat_tasks", "postponed" -> SpecialTasksPage(controller, state, screen.page)
+                                            "game" -> LoadingPage(exit = controller::back, onCatch = controller::recordGame)
+                                            else -> SettingsPage(controller, state, screen.page)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (controller.busy && !controller.loadingPage && controller.state != null &&
+                        (controller.page != "home" || controller.editor != null)) {
+                        CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(10.dp).size(22.dp), strokeWidth = 2.5.dp)
+                    }
+                    SnackbarHost(controller.messages, Modifier.align(Alignment.BottomCenter).padding(12.dp))
+                    controller.award?.let { award ->
+                        AchievementNotice(award, Modifier.align(Alignment.BottomCenter).padding(12.dp), controller::dismissAward)
+                    }
+                }
+                controller.image?.let { ImagePreviewDialog(controller, it) }
+                controller.alert?.let { alert ->
+                    AlertDialog(onDismissRequest = { controller.alert = null }, title = { Text(alert.title) },
+                        text = { Text(alert.text) },
+                        confirmButton = { TextButton(onClick = { controller.alert = null; alert.accept() }) { Text("Подтвердить") } },
+                        dismissButton = { TextButton(onClick = { controller.alert = null }) { Text("Отмена") } })
+                }
+                controller.availableUpdate?.let { update ->
+                    val uri = LocalUriHandler.current
+                    AlertDialog(onDismissRequest = { controller.availableUpdate = null },
+                        title = { Text("Доступна новая версия") },
+                        text = { Text("Дневник ${update.value("version")}") },
+                        confirmButton = { TextButton(onClick = {
+                            controller.availableUpdate = null
+                            uri.openUri(update.value("download_url"))
+                        }) { Text("Скачать") } },
+                        dismissButton = { TextButton(onClick = { controller.availableUpdate = null }) { Text("Позже") } })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal expect fun DiaryBackHandler(platform: DiaryPlatform, enabled: Boolean, onBack: () -> Unit)
+
+@Composable
+private fun AchievementNotice(award: AchievementFeedback, modifier: Modifier, close: () -> Unit) {
+    val colors = LocalDiaryColors.current
+    Surface(modifier.widthIn(max = 520.dp).fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+        color = colors.surface, shadowElevation = 6.dp, border = androidx.compose.foundation.BorderStroke(1.dp, colors.softBorder)) {
+        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            MaterialGlyph(if (award.titles.isEmpty()) DiarySymbol.STARS else DiarySymbol.EMOJI_EVENTS, 26.dp,
+                if (award.titles.isEmpty()) colors.text else colors.warning)
+            Column(Modifier.weight(1f)) {
+                if (award.titles.isNotEmpty()) Text(award.titles.joinToString("\n") { "Достижение получено: «$it»" },
+                    fontWeight = FontWeight.SemiBold)
+                val delta = if (award.delta > 0) "+${award.delta}" else award.delta.toString()
+                Text("$delta баллов · Всего: ${award.total}", style = MaterialTheme.typography.bodyMedium)
+            }
+            SymbolButton(DiarySymbol.CLOSE, "Закрыть уведомление", click = close)
+        }
+    }
+}
+
+@Composable
+private fun Startup(controller: DiaryController) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 440.dp).padding(20.dp).diaryPanel(22).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Дневник", style = MaterialTheme.typography.headlineSmall)
+            DiaryButton("Подключить Dropbox из файла", enabled = !controller.busy) { controller.setup(false) }
+            DiaryButton("Продолжить локально", enabled = !controller.busy) { controller.setup(true) }
+            if (controller.failure.isNotEmpty()) Text(controller.failure, color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+@Composable
+private fun Unlock(controller: DiaryController) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 400.dp).padding(20.dp).diaryPanel(22).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            var password by remember { mutableStateOf("") }
+            Text("Введите пароль", style = MaterialTheme.typography.headlineSmall)
+            DiaryField(password, { password = it }, "Пароль", password = true,
+                submit = { controller.perform("unlock", "password" to password) })
+            DiaryButton("Войти", enabled = password.isNotEmpty() && !controller.busy) {
+                controller.perform("unlock", "password" to password)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PageTitle(title: String, back: () -> Unit, trailing: @Composable RowScope.() -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        SymbolButton(DiarySymbol.ARROW_BACK, "Назад", size = 40.dp, radius = 20.dp, click = back)
+        Text(title, Modifier.weight(1f), fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
+        trailing()
+    }
+}
+
+@Composable
+internal fun DiaryIcon(asset: String, glyph: String, label: String, enabled: Boolean = true, click: () -> Unit) {
+    val icon = when (asset) {
+        "plusS" -> DiarySymbol.ADD
+        "redact" -> DiarySymbol.EDIT
+        "nazad" -> DiarySymbol.ARROW_BACK
+        "auth" -> DiarySymbol.PERSON
+        "settings" -> DiarySymbol.SETTINGS
+        "update" -> DiarySymbol.REFRESH
+        else -> when (glyph) {
+            "×" -> DiarySymbol.CLOSE
+            "+" -> DiarySymbol.ADD
+            "‹" -> DiarySymbol.CHEVRON_LEFT
+            "›" -> DiarySymbol.CHEVRON_RIGHT
+            "▣" -> DiarySymbol.CALENDAR_MONTH
+            "⋮" -> DiarySymbol.MORE_VERT
+            "↓" -> DiarySymbol.DOWNLOAD
+            "↗" -> DiarySymbol.OPEN_IN_NEW
+            else -> null
+        }
+    }
+    if (icon != null) SymbolButton(icon, label, asset = asset.takeIf(String::isNotEmpty), enabled = enabled, click = click)
+    else IconButton(onClick = click, modifier = Modifier.size(40.dp), enabled = enabled) { Text(glyph) }
+}
+
+@Composable
+internal fun DiaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    DiaryAction(text, modifier, enabled = enabled, onClick = onClick)
+}
+
+@Composable
+internal fun DiaryField(
+    value: String, change: (String) -> Unit, label: String,
+    modifier: Modifier = Modifier.fillMaxWidth(), multiline: Boolean = false, password: Boolean = false,
+    submit: (() -> Unit)? = null, leading: DiarySymbol? = null, autofocus: Boolean = false, numeric: Boolean = false,
+) {
+    val colors = LocalDiaryColors.current
+    val focus = remember { FocusRequester() }
+    var revealing by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    LaunchedEffect(autofocus) { if (autofocus) focus.requestFocus() }
+    BasicTextField(value, change, modifier.heightIn(min = 48.dp).focusRequester(focus),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
+        cursorBrush = SolidColor(colors.text), singleLine = !multiline, minLines = 1, maxLines = if (multiline) 10 else 1,
+        visualTransformation = if (password && !revealing) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else if (numeric) KeyboardType.Number
+            else KeyboardType.Text, imeAction = if (submit != null) ImeAction.Done else ImeAction.Default),
+        keyboardActions = KeyboardActions(onDone = { submit?.invoke() }),
+        decorationBox = { input ->
+            Row(Modifier.heightIn(min = 48.dp).clip(shape).background(colors.button).border(1.dp, colors.softBorder, shape)
+                .padding(start = 15.dp, end = if (password) 4.dp else 15.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                if (leading != null) MaterialGlyph(leading, 22.dp, colors.muted)
+                Box(Modifier.weight(1f)) {
+                    if (value.isEmpty()) Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.muted)
+                    input()
+                }
+                if (password) SymbolButton(if (revealing) DiarySymbol.VISIBILITY_OFF else DiarySymbol.VISIBILITY,
+                    if (revealing) "Скрыть пароль" else "Показать пароль", size = 33.dp, fill = androidx.compose.ui.graphics.Color.Transparent) {
+                    revealing = !revealing
+                }
+            }
+        })
+}
+
+@Composable
+internal fun Choice(label: String, value: String, choices: List<Pair<String, String>>, change: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var width by remember { mutableIntStateOf(0) }
+    val colors = LocalDiaryColors.current
+    val density = LocalDensity.current
+    val shape = RoundedCornerShape(12.dp)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (label.isNotEmpty()) Text(label, color = colors.muted, style = MaterialTheme.typography.bodySmall)
+        Box {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).onSizeChanged { width = it.width }
+                .clip(shape).background(colors.button).border(1.dp, colors.softBorder, shape)
+                .clickable(role = Role.DropdownList) { open = true }.padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(choices.firstOrNull { it.first == value }?.second ?: value, Modifier.weight(1f),
+                    color = colors.text, style = MaterialTheme.typography.bodyMedium)
+                MaterialGlyph(DiarySymbol.EXPAND_MORE, 20.dp, colors.muted)
+            }
+            DropdownMenu(open, { open = false }, Modifier.width(with(density) { width.toDp() }).heightIn(max = 340.dp),
+                containerColor = colors.surface) {
+                choices.forEach { (key, title) ->
+                    DropdownMenuItem(text = { Text(title) }, onClick = { open = false; change(key) },
+                        trailingIcon = if (key == value) ({ MaterialGlyph(DiarySymbol.CHECK, 18.dp) }) else null)
+                }
+            }
+        }
+    }
+}

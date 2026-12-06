@@ -43,7 +43,7 @@ from .app_updates import ApplicationUpdatePrompt
 
 
 class Front(NotesMixin, ReorderingMixin):
-    # Leave time for loading-game events and wallpaper frames between batches.
+    # Leave time for user input and animations between batches.
     UI_BUILD_BUDGET = 0.008
 
     def __init__(self, page: ft.Page, web_store=None):
@@ -52,6 +52,9 @@ class Front(NotesMixin, ReorderingMixin):
         self._loading_widget = None
         self._loading_token = None
         self._loading_sequence = 0
+        self._task_render_generation = 0
+        self._task_data_generation = 0
+        self._silent_refresh_running = False
         self.web_store = web_store
         self.modified_dialog2 = ft.Container()
         self.modified_dialog3 = ft.Container()
@@ -234,6 +237,7 @@ class Front(NotesMixin, ReorderingMixin):
         # Invalidate even when Undo restores the same records as the last
         # render: controls may already reflect the intervening local action.
         self._task_render_signature = None
+        self._task_data_generation += 1
         self.notification_service.data_changed()
 
     def _on_achievements_change(self, previous, current):
@@ -1370,7 +1374,7 @@ class Front(NotesMixin, ReorderingMixin):
     def add_task(self, e, name_task, status, new_task, repeat_task, group_id=None,
                  mark_as_daily_repeat=False, created_date=None, deadline=None,
                  priority='Неважно', info_type='created_date', *, task_id=None,
-                 group_settings=None, defer_update=False, attachments=None, collapse=False,
+                 group_settings=None, attachments=None, collapse=False,
                  reminder=False, execution_start=None, execution_end=None, refresh_parent=None):
         """Функция для добавления дела.
 
@@ -1464,10 +1468,9 @@ class Front(NotesMixin, ReorderingMixin):
                 execution_start=execution_start, execution_end=execution_end,
             )
             self.to_task_content(row)
-            if not defer_update:
-                self._refresh_task_overview()
-                # Новая карточка, прогресс и счётчики находятся в main_cont.
-                self._update_control(self.main_cont)
+            self._refresh_task_overview()
+            # Новая карточка, прогресс и счётчики находятся в main_cont.
+            self._update_control(self.main_cont)
             return True
 
     def _create_main_task_row(self, name, status, task_id, **card_options):
@@ -2465,31 +2468,34 @@ class Front(NotesMixin, ReorderingMixin):
 
     def render_daily_repeat_tasks(self):
         """Перестраивает список дел текущей группы без смены экрана."""
-        self._task_render_generation = getattr(self, "_task_render_generation", 0) + 1
+        self.back.migrate_groups_storage()
+        self._task_render_generation += 1
         for _ in self._iter_task_render():
             pass
 
     @timed
-    async def _render_tasks_async(self, *, loading_widget=None):
+    async def _render_tasks_async(self, *, loading_widget=None, is_visible=None):
         """Build controls on the page loop, yielding after a small CPU budget."""
-        self._task_render_generation = getattr(self, "_task_render_generation", 0) + 1
+        self._task_render_generation += 1
         generation = self._task_render_generation
+        data_generation = self._task_data_generation
 
         def is_current():
             return (generation == self._task_render_generation
-                    and (loading_widget is None or self._loading_widget is loading_widget))
+                    and (loading_widget is None or self._loading_widget is loading_widget)
+                    and (is_visible is None
+                         or (data_generation == self._task_data_generation and is_visible())))
 
         render_data = await asyncio.to_thread(self._read_task_render_data, self.current_group_id)
         if not is_current():
             return False
-        steps = self._iter_task_render(incremental=True, render_data=render_data)
+        steps = self._iter_task_render(render_data=render_data)
         started = monotonic()
         try:
             for _ in steps:
                 if monotonic() - started >= self.UI_BUILD_BUDGET:
                     await asyncio.sleep(0)
-                    # Navigation or another render may have replaced this list
-                    # while we yielded. Never append stale cards to its result.
+                    # Navigation or an edit may have made this snapshot stale.
                     if not is_current():
                         return False
                     started = monotonic()
@@ -2507,36 +2513,23 @@ class Front(NotesMixin, ReorderingMixin):
         if notes_group:
             records = self.back.read_notes(group_id)
         else:
-            self.back.migrate_groups_storage()
             records = [task for task in self.back.read_tasks()
                        if group_id == ALL_TASKS_GROUP_ID or (task.get("group") or "default") == group_id]
         return groups, group_settings, records
 
-    def _iter_task_render(self, *, incremental=False, render_data=None):
+    def _iter_task_render(self, *, render_data=None):
         groups, group_settings, records = (
             render_data if render_data is not None else self._read_task_render_data(self.current_group_id)
         )
         self._ensure_current_group(groups)
         all_tasks = self.current_group_id == ALL_TASKS_GROUP_ID
-        self._notes_group = any(group["id"] == self.current_group_id and group.get("type") == "notes"
-                                for group in groups)
-        self.filter_btn.visible = not self._notes_group
-        self.button_add_task.tooltip = "Добавить заметку" if self._notes_group else "Добавить новое дело"
-        self.search_field.hint_text = "Найти заметку…" if self._notes_group else "Найти дело…"
-        self.empty_state.content.controls[0].icon = (
-            ft.Icons.NOTES_ROUNDED if self._notes_group else ft.Icons.CHECKLIST_ROUNDED
-        )
-        self.show_completion_counter = group_settings["show_completion_counter"]
-        self.task_heading.visible = group_settings["show_group_title"]
+        notes_group = any(group["id"] == self.current_group_id and group.get("type") == "notes"
+                          for group in groups)
         # Returning from a dialog should retain mounted cards and scroll state
         # when the data, presentation settings and deadline colors are current.
         signature = (id(self.tasks_cont), self.current_group_id, self.current_sort,
                      self.current_status_sort, group_settings, groups, records,
                      local_today(self.web, self.page))
-        self.task_heading.value = next(
-            (g["name"] for g in groups if g["id"] == self.current_group_id),
-            "Все дела" if all_tasks else "Мои дела",
-        )
         controls = self.tasks_cont.content.controls
         structure = (id(self.tasks_cont.content), id(controls), tuple(id(c) for c in controls))
         if (signature == getattr(self, "_task_render_signature", None)
@@ -2544,23 +2537,28 @@ class Front(NotesMixin, ReorderingMixin):
             self.apply_search_filter(self.current_search)
             self._refresh_group_tabs(groups)
             return
+        # Keep the mounted list interactive until every new card is ready.
+        new_controls = [self.search_row_widget] if self.phone else []
+        cards = (self._iter_note_cards(group_settings, notes=records) if notes_group
+                 else self._iter_task_cards(group_settings, groups=groups, tasks=records))
+        for card in cards:
+            new_controls.append(card)
+            yield
         self._cancel_reordering()
-        base = []
-        if self.phone:
-            base.append(self.search_row_widget)
-        self.tasks_cont.content.controls = base
-
-        # Все дела строятся одним списком и разделяются по дате создания.
-        if self._notes_group:
-            if incremental:
-                yield from self._iter_note_cards(group_settings, notes=records)
-            else:
-                self._render_notes(group_settings, notes=records)
-        else:
-            if incremental:
-                yield from self._iter_task_cards(group_settings, groups=groups, tasks=records)
-            else:
-                self.before_load(group_settings, groups=groups, tasks=records)
+        self.tasks_cont.content.controls = new_controls
+        self._notes_group = notes_group
+        self.filter_btn.visible = not notes_group
+        self.button_add_task.tooltip = "Добавить заметку" if notes_group else "Добавить новое дело"
+        self.search_field.hint_text = "Найти заметку…" if notes_group else "Найти дело…"
+        self.empty_state.content.controls[0].icon = (
+            ft.Icons.NOTES_ROUNDED if notes_group else ft.Icons.CHECKLIST_ROUNDED
+        )
+        self.show_completion_counter = group_settings["show_completion_counter"]
+        self.task_heading.visible = group_settings["show_group_title"]
+        self.task_heading.value = next(
+            (g["name"] for g in groups if g["id"] == self.current_group_id),
+            "Все дела" if all_tasks else "Мои дела",
+        )
         self._task_render_signature = signature
         self.apply_search_filter(self.current_search)
         self._refresh_group_tabs(groups)
@@ -2586,30 +2584,13 @@ class Front(NotesMixin, ReorderingMixin):
             self.back.delete_empty_lines()
         return bool(tasks)
 
-    def before_load(self, group_settings=None, *, groups=None, tasks=None):
-        """Загружает дела выбранной группы или общий список.
-
-        Если включена настройка "Разделять дела по датам", дела, созданные
-        в один день, отображаются подряд, а между делами с разными датами
-        создания вставляется обычный Divider. Если настройка выключена,
-        дела отображаются одним списком без разделителей."""
-        for _ in self._iter_task_cards(group_settings, groups=groups, tasks=tasks):
-            pass
-
-    def _iter_task_cards(self, group_settings=None, *, groups=None, tasks=None):
-        if tasks is None:
-            self.back.migrate_groups_storage()
-            tasks = self.back.read_tasks()
+    def _iter_task_cards(self, group_settings, *, groups, tasks):
         tasks = self._sort_tasks(
             task for task in tasks
             if self._task_group_is_visible(task.get("group", "default"))
         )
-        if group_settings is None:
-            group_settings = self.back.get_group_settings(
-                None if self.current_group_id == ALL_TASKS_GROUP_ID else self.current_group_id
-            )
         settings_by_group = {
-            group["id"]: group for group in (groups if groups is not None else self.back.get_groups())
+            group["id"]: group for group in groups
         } if self.current_group_id == ALL_TASKS_GROUP_ID else {}
         split_by_dates = group_settings["split_by_dates"]
         split_by_dates = (
@@ -2626,21 +2607,19 @@ class Front(NotesMixin, ReorderingMixin):
             status = data.get("status")
             created_date = data.get("created_date")
             if split_by_dates and not is_first and created_date != last_date:
-                self.to_task_content(self.create_date_divider())
+                yield self.create_date_divider()
             is_first = False
             last_date = created_date
-            self.add_task(
-                "f", name, status, False, False, created_date=created_date,
+            yield self._create_main_task_row(
+                name, status, data["id"], created_date=created_date,
                 deadline=data.get("deadline", ""), priority=data.get("priority", "Неважно"),
                 info_type=data.get("info_type", "created_date"),
                 execution_start=data.get("execution_start"), execution_end=data.get("execution_end"),
-                group_id=data.get("group", "default"), task_id=data["id"],
+                group_id=data.get("group") or "default",
                 group_settings=settings_by_group.get(data.get("group", "default"), group_settings),
-                defer_update=True,
                 attachments=data.get("attachments"),
                 collapse=data.get("collapse", False),
             )
-            yield
 
     def show_groups(self, e=None):
         """Показывает список дел с вкладками групп на корневом экране."""
@@ -3144,6 +3123,7 @@ class Front(NotesMixin, ReorderingMixin):
             self.cloud.alg_for_start_app()
         else:
             self.cloud.sync_shared_groups()
+        self.back.migrate_groups_storage()
         self.notification_service.data_changed()
         self.check_and_add_repeat_task()
         self.check_and_add_postponed_task()
@@ -3227,37 +3207,37 @@ class Front(NotesMixin, ReorderingMixin):
             
 
     async def refresh_tasks_silent(self):
-        """Тихо перерисовывает список дел текущей группы после фонового
-        автообновления (Backend.autoupdate.AutoUpdateService), не переключая
-        экраны и не показывая индикатор загрузки. Ничего не делает, если
-        пользователь сейчас не находится на экране списка дел.
-        """
-        if self.current_group_id is None:
+        """Обновляет данные в фоне и применяет карточки к открытому списку."""
+        def list_is_visible():
+            if self._app_locked or self.current_group_id is None:
+                return False
+            if self.web:
+                return bool(self.screen_stack) and self.screen_stack[-1] is self.main_cont
+            return bool(self.page.views) and self.wallpaper.view_controls(self.page.views[-1]) == [self.main_cont]
+
+        if self._app_locked or self._silent_refresh_running:
             return
-        if self.web:
-            if not self.screen_stack or self.screen_stack[-1] is not self.main_cont:
+        self._silent_refresh_running = True
+        try:
+            await asyncio.to_thread(self.cloud.alg_for_start_app)
+            self.notification_service.data_changed()
+            if not list_is_visible():
                 return
-        elif not self.page.views or self.wallpaper.view_controls(self.page.views[-1]) != [self.main_cont]:
-            return
-
-        base = []
-        if self.phone:
-            base.append(self.search_row_widget)
-        else:
-            base.append(ft.Row([], expand=True))
-
-        # Сначала получаем свежие данные, затем строим интерфейс. Сетевой
-        # вызов выполняется вне event loop, чтобы автообновление не
-        # замораживало страницу в нативном приложении и на сайте.
-        await asyncio.to_thread(self.cloud.alg_for_start_app)
-        self.notification_service.data_changed()
-        self._refresh_undo_buttons()
-        self._ensure_current_group()
-        self.tasks_cont.content.controls = base
-        self.check_and_add_repeat_task()
-        self.check_and_add_postponed_task()
-        self.render_daily_repeat_tasks()
-        self._update_control(self.main_cont)
+            self.check_and_add_repeat_task()
+            await asyncio.sleep(0)
+            if not list_is_visible():
+                return
+            self.check_and_add_postponed_task()
+            await asyncio.to_thread(self.back.migrate_groups_storage)
+            if not list_is_visible():
+                return
+            previous_controls = self.tasks_cont.content.controls
+            if await self._render_tasks_async(is_visible=list_is_visible):
+                self._refresh_undo_buttons()
+                if self.tasks_cont.content.controls is not previous_controls:
+                    self._update_control(self.main_cont)
+        finally:
+            self._silent_refresh_running = False
 
     def update_and_show_groups(self, e=None):
         """Обновляет данные и вкладки, сохраняя выбранную группу."""

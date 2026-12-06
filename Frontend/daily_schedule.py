@@ -295,10 +295,14 @@ class DailyTaskSchedule:
         return card
 
     def _agenda_card(self, entry, *, overdue=False):
-        label = f"До {entry.date:%d.%m.%Y}" if entry.kind == "deadline" else KINDS[entry.kind][0]
+        is_deadline = entry.kind == "deadline"
+        label = f"До {entry.date:%d.%m.%Y}" if is_deadline else KINDS[entry.kind][0]
         group = self.groups[entry.group]
-        details = [ft.Text(f"{label} · {group}", size=self.libs.text_size(12),
-                           color=self.colors["DangerColor" if overdue else "MutedColor"])]
+        details = [ft.Text(size=self.libs.text_size(12), color=self.colors["MutedColor"], spans=[
+            ft.TextSpan(label, style=ft.TextStyle(color=self.front.utils.deadline_color(entry.date))
+                        if is_deadline else None),
+            ft.TextSpan(f" · {group}"),
+        ])]
 
         def show_details(_):
             lines = [entry.name, f"{label} · {group}"]
@@ -324,7 +328,7 @@ class DailyTaskSchedule:
                 created_date=task.get("created_date"), group_id=entry.group,
                 group_settings=self._group_settings.get(entry.group),
                 deadline=task.get("deadline"), priority=task.get("priority", "Неважно"),
-                info_type=task.get("info_type", "created_date"),
+                info_type="deadline" if is_deadline else task.get("info_type", "created_date"),
                 execution_start=task.get("execution_start"), execution_end=task.get("execution_end"),
             )
         card, _, checkbox = self.front._create_task_card(

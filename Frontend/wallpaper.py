@@ -18,26 +18,10 @@ import flet as ft
 import flet.canvas as cv
 
 
-WALLPAPER_OPTIONS = (
-    ("none", "Без обоев"),
-    ("aurora", "Северное сияние"),
-    ("bubbles", "Пузыри"),
-    ("stars", "Звёзды"),
-    ("waves", "Волны"),
-    ("gradient", "Переливы"),
+from Backend.preferences import (
+    WALLPAPER_MODES, WALLPAPER_OPTIONS, normalize_wallpaper,
+    normalize_wallpaper_intensity,
 )
-WALLPAPER_MODES = {key for key, _ in WALLPAPER_OPTIONS}
-
-
-def normalize_wallpaper(value):
-    return value if isinstance(value, str) and value in WALLPAPER_MODES else "none"
-
-
-def normalize_wallpaper_intensity(value):
-    try:
-        return max(10, min(100, round(float(value))))
-    except (TypeError, ValueError, OverflowError):
-        return 60
 
 
 def _accent_hsl(accent):

@@ -52,18 +52,12 @@ class NotesMixin:
         dialog['btn_create_task'].on_click = save
         self.open_page(dialog['Header'], dialog['Main Cont'], dialog['cancel'], 'note')
 
-    def _render_notes(self, group_settings, *, notes=None):
-        for _ in self._iter_note_cards(group_settings, notes=notes):
-            pass
-
-    def _iter_note_cards(self, group_settings, *, notes=None):
-        if notes is None:
-            notes = self.back.read_notes(self.current_group_id)
+    def _iter_note_cards(self, group_settings, *, notes):
         last_date = None
         for note in notes:
             created_date = note.get('created_date', '')
             if group_settings['split_by_dates'] and last_date is not None and created_date != last_date:
-                self.to_task_content(self.create_date_divider())
+                yield self.create_date_divider()
             last_date = created_date
 
             async def copy_note_text(_, note_id=note['id'], group_id=self.current_group_id):
@@ -100,8 +94,7 @@ class NotesMixin:
                 self._update_control(self.main_cont)
 
             delete.on_click = delete_note
-            self.to_task_content(card)
-            yield
+            yield card
 
     def _refresh_notes_overview(self, total, shown):
         self.task_summary.value = (

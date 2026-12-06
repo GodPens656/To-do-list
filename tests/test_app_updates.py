@@ -47,6 +47,18 @@ class AppUpdateTests(unittest.TestCase):
             timeout=(3.05, 8),
         )
 
+    def test_compose_separates_release_artifacts_and_ignores_debug_apks(self):
+        windows = "Diary-Compose-3.16.0-x64-Setup.exe"
+        android = "Diary-Compose-3.16.0-universal.apk"
+        self.release["assets"].extend([
+            asset(windows), asset("Diary-Compose-3.16.0-x64.msi"), asset(android), asset("Diary-Compose-debug.apk"),
+        ])
+        self.assertEqual(windows, check_for_update("3.15.0", "windows", machine="AMD64", compose=True).asset_name)
+        self.assertEqual(android, check_for_update("3.15.0", "android", machine="aarch64", compose=True).asset_name)
+        self.assertEqual("To-Do.apk", self.check("android").asset_name)
+        self.release["assets"].remove(asset(android))
+        self.assertIsNone(check_for_update("3.15.0", "android", machine="aarch64", compose=True))
+
     def test_numeric_versions_and_optional_v_prefix(self):
         for current, latest in (("3.9.0", "v3.10.0"), ("3.15", "3.15.1"),
                                 ("3.15.0", "4.0.0+build.1")):

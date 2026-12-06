@@ -146,7 +146,7 @@ class UiPerformanceTests(unittest.TestCase):
         front.render_daily_repeat_tasks()
         cards = list(front.tasks_cont.content.controls)
         front.current_search = "missing"
-        with patch.object(front, "before_load", wraps=front.before_load) as build:
+        with patch.object(front, "_iter_task_cards", wraps=front._iter_task_cards) as build:
             front.render_daily_repeat_tasks()
             build.assert_not_called()
             self.assertEqual([id(c) for c in cards], [id(c) for c in front.tasks_cont.content.controls])
@@ -176,7 +176,7 @@ class UiPerformanceTests(unittest.TestCase):
         front.current_group_id = group
         note = front.back.save_note(group, "Original note")
         front.render_daily_repeat_tasks()
-        with patch.object(front, "_render_notes", wraps=front._render_notes) as build:
+        with patch.object(front, "_iter_note_cards", wraps=front._iter_note_cards) as build:
             front.render_daily_repeat_tasks()
             build.assert_not_called()
             front.back.save_note(group, "Edited note", note)

@@ -129,6 +129,38 @@ class AllTasksTests(unittest.TestCase):
             self.assertEqual(len(self.cards(front)), 2)
         asyncio.run(exercise())
 
+    def test_silent_refresh_keeps_the_old_list_live_until_new_cards_are_ready(self):
+        async def exercise():
+            front = self.front()
+            old_id = front.back.saveB("Открытое дело")
+            front.render_daily_repeat_tasks()
+            old_cards = self.cards(front)
+            front.cloud.alg_for_start_app.side_effect = lambda: front.back.saveB("Из облака")
+            observations = []
+            make_card = front._create_main_task_row
+            loop = asyncio.get_running_loop()
+
+            def observe_controls():
+                observations.append(self.cards(front))
+                front.apply_search_filter("Из облака")
+
+            def create_card(*args, **kwargs):
+                if not observations:
+                    loop.call_soon(observe_controls)
+                return make_card(*args, **kwargs)
+
+            front.UI_BUILD_BUDGET = 0
+            with patch.object(front, "_create_main_task_row", side_effect=create_card):
+                await front.refresh_tasks_silent()
+
+            self.assertEqual(observations, [old_cards])
+            cards = self.cards(front)
+            self.assertEqual(len(cards), 2)
+            self.assertEqual([card.key for card in cards if not card.visible], [old_id])
+            self.assertEqual([card.data for card in cards if card.visible], ["Из облака"])
+
+        asyncio.run(exercise())
+
     def test_settings_and_filters_use_global_scope_for_all_tasks(self):
         front = self.front()
         front.open_settings()

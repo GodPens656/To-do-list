@@ -1,0 +1,152 @@
+import json
+import base64
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+from PIL import Image
+
+from Backend.usage_notes import USAGE_NOTES
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class DiaryBridgeTest(unittest.TestCase):
+    def test_android_reads_secret_from_private_app_directory(self):
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith("DROPBOX_") and key != "ND_ENCRYPTION_KEYWORD"}
+        with tempfile.TemporaryDirectory() as directory:
+            secret = Path(directory) / "secret.py"
+            secret.write_text('ENCRYPTION_KEYWORD = "test encryption key"\n'
+                              'DROPBOX_ACCESS_TOKEN = "test access token"\n', encoding="utf-8")
+            run = subprocess.run([sys.executable, "-c", """
+from pathlib import Path
+import sys
+
+from diary_bridge import _configure
+
+root = Path(sys.argv[1])
+_configure(root, android=True)
+from Backend.crypto import KEYWORD
+from Backend.dropbox_disk import load_dropbox_credentials
+
+assert KEYWORD == "test encryption key"
+assert load_dropbox_credentials()["DROPBOX_ACCESS_TOKEN"] == "test access token"
+assert not (root / ".diary-key").exists()
+""", directory], cwd=ROOT, env=env, capture_output=True, text=True, timeout=15)
+            self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_native_client_round_trip(self):
+        executable = os.getenv("DIARY_TEST_BACKEND")
+        command = [executable] if executable else [sys.executable, str(ROOT / "diary_bridge.py")]
+        env = {key: value for key, value in os.environ.items() if not key.startswith("DROPBOX_")}
+        with tempfile.TemporaryDirectory() as directory:
+            with subprocess.Popen(command + [directory], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  encoding="utf-8", text=True, env=env) as backend:
+                try:
+                    self._round_trip(backend, Path(directory))
+                finally:
+                    backend.stdin.close()
+                    backend.wait(timeout=15)
+                self.assertEqual(0, backend.returncode)
+
+    def _round_trip(self, backend, directory):
+        def call(action, **args):
+            backend.stdin.write(json.dumps({"action": action, "args": args}) + "\n")
+            backend.stdin.flush()
+            response = json.loads(backend.stdout.readline())
+            self.assertIn("data", response, (action, response))
+            return response["data"]
+
+        self.assertTrue(call("startup_preferences")["load_screen"])
+        initial = call("snapshot")
+        self.assertFalse(initial["cloud_configured"])
+        self.assertEqual("default", initial["groups"][0]["id"])
+        self.assertEqual(USAGE_NOTES, initial["usage_notes"])
+        self.assertFalse(initial["settings"]["notes_accepted"])
+        self.assertTrue(call("setting", name="notes_accepted", value=True)["settings"]["notes_accepted"])
+        for name, value in {
+            "theme_style": "nord", "font_family": "PT Sans", "animated_wallpaper": "none",
+            "button_bg_mode": "custom", "button_custom_color": "#123456", "load_screen": False,
+        }.items():
+            call("setting", name=name, value=value)
+        startup = call("startup_preferences")
+        self.assertFalse(startup["load_screen"])
+        self.assertEqual("nord", startup["settings"]["theme_style"])
+        self.assertEqual("PT Sans", startup["settings"]["font_family"])
+        self.assertEqual("none", startup["settings"]["animated_wallpaper"])
+        self.assertEqual("#123456", startup["appearance"]["accent"])
+        self.assertEqual(call("snapshot")["appearance"], startup["appearance"])
+        fields = dict(id=None, kept=[], added=[], group="default")
+        state = call("save", section="tasks", text="Kotlin smoke", reminder=True,
+                     deadline="05-12-2080", info_type="deadline", **fields)
+        task = state["tasks"][0]
+        self.assertTrue(task["reminder"])
+        events = call("calendar", start="2080-12-05", end="2080-12-05")["entries"]
+        self.assertEqual("deadline", events[0]["kind"])
+        self.assertTrue(call("toggle", id=task["id"], completed=True)["tasks"][0]["status"])
+        self.assertFalse(call("undo")["tasks"][0]["status"])
+        group = call("group_create", name="Notebook", type="notes")["groups"][-1]
+        attachment = directory / "sample.txt"
+        attachment.write_bytes(b"sample text")
+        note_fields = fields | {"group": group["id"], "added": [{"name": attachment.name, "path": str(attachment)}]}
+        note = call("save", section="notes", text="Note", **note_fields)["notes"][group["id"]][0]
+        self.assertEqual(group["id"], note["group"])
+        exported = directory / "attachment.txt"
+        call("file", operation="attachment", path=str(exported), section="notes", group=group["id"],
+             id=note["id"], attachment=note["attachments"][0]["id"])
+        self.assertEqual(attachment.read_bytes(), exported.read_bytes())
+        self.assertTrue(call("save", section="repeat_tasks", text="Repeat", repeat_type="week",
+                             repeat_value="1, 3", **fields)["repeat_tasks"])
+        self.assertTrue(call("save", section="postponed", text="Later", planned="05-12-2080", **fields)["postponed"])
+        archive = directory / "backup.zip"
+        call("file", operation="export", path=str(archive))
+        self.assertFalse(call("delete", section="tasks", group="default", id=task["id"])["tasks"])
+        self.assertEqual(task["id"], call("file", operation="import", path=str(archive))["tasks"][0]["id"])
+
+        night = call("save", section="tasks", text="Last hour", info_type="execution_period",
+                     execution_start="2080-12-05T23:00", execution_end="2080-12-06T00:00", **fields)["tasks"]
+        night_id = next(item["id"] for item in night if item["name"] == "Last hour")
+        day = call("calendar", start="2080-12-05", end="2080-12-05")
+        self.assertEqual([night_id], [event["task_id"] for event in day["periods"]])
+        self.assertEqual(["23"], list(day["hours"]))
+        self.assertEqual(task["id"], day["due"][0]["task_id"])
+        following_day = call("calendar", start="2080-12-06", end="2080-12-06")
+        self.assertFalse(following_day["periods"])
+
+        self.assertEqual(4, call("game_record", streak=4)["achievements"]["best_card_streak"])
+        self.assertEqual(4, call("game_record", streak=2)["achievements"]["best_card_streak"])
+        image = directory / "photo.png"
+        Image.new("RGB", (8, 4), "orange").save(image)
+        preview = directory / "preview.png"
+        self.assertTrue(call("file", operation="inspect_local", path=str(image), name=image.name)["is_image"])
+        call("file", operation="preview_local", path=str(preview), source=str(image), name=image.name)
+        with Image.open(preview) as bitmap:
+            self.assertEqual((8, 4), bitmap.size)
+        prepared = directory / "edited-preview.png"
+        call("file", operation="attachment", path=str(prepared), source=str(image), name=image.name,
+             edit={"turns": 1, "crop": [0.0, 0.0, 0.5, 1.0]})
+        with Image.open(prepared) as bitmap:
+            self.assertEqual((2, 8), bitmap.size)
+        with zipfile.ZipFile(directory / "icons.zip", "w") as icon_pack:
+            for name in ("plusS", "settings", "auth", "update", "nazad", "basket1", "redact", "info"):
+                icon_pack.write(image, name + ".png")
+        installed = call("file", operation="icon_pack", path=str(directory / "icons.zip"))
+        self.assertEqual("custom", installed["settings"]["icon_pack"])
+        self.assertGreater(installed["icon_revision"], 0)
+        self.assertTrue(base64.b64decode(call("icons")["plusS"]).startswith(b"\x89PNG"))
+        cropped = call(
+            "save", section="tasks", text="Edited image",
+            **(fields | {"added": [{"name": image.name, "path": str(image)}]}),
+            edits={str(image): {"turns": 1, "crop": [0.0, 0.0, 0.5, 1.0]}},
+        )
+        item = next(task for task in cropped["tasks"] if task["name"] == "Edited image")
+        cropped_path = directory / "cropped.png"
+        call("file", operation="attachment", path=str(cropped_path), section="tasks", group="default",
+             id=item["id"], attachment=item["attachments"][0]["id"])
+        with Image.open(cropped_path) as bitmap:
+            self.assertEqual((2, 8), bitmap.size)

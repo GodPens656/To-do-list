@@ -1,0 +1,314 @@
+package ru.diary.compose
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.plus
+import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.json.*
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+internal data class EditorData(
+    val section: String, val group: String, val entry: Entry? = null, val seedText: String = "",
+    val initialDate: String = "", val initialHour: Int? = null,
+)
+
+private data class DraftAttachment(val file: LocalFile, val link: AttachmentLink)
+private data class DraftCrop(val id: String, val attachment: AttachmentLink, val preview: LocalFile)
+private data class DraftPhotoEdit(val name: String, val edit: PhotoEdit)
+
+internal fun today(): LocalDate = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, editor: EditorData) {
+    val entry = editor.entry
+    val note = editor.section == "notes"
+    val repeating = editor.section == "repeat_tasks"
+    val postponed = editor.section == "postponed"
+    val colors = LocalDiaryColors.current
+    val groups = state.groups.filter { it.type == if (note) "notes" else "tasks" }
+    var group by remember(editor) { mutableStateOf(editor.group) }
+    var text by remember(editor) { mutableStateOf(entry?.title ?: editor.seedText) }
+    var priority by remember(editor) { mutableStateOf(entry?.priority ?: "Неважно") }
+    var reminder by remember(editor) { mutableStateOf(entry?.reminder ?: false) }
+    var collapsed by remember(editor) { mutableStateOf(entry?.collapse ?: false) }
+    var mode by remember(editor) {
+        mutableStateOf(entry?.infoType ?: if (editor.initialDate.isNotEmpty()) "execution_period" else "created_date")
+    }
+    var deadline by remember(editor) { mutableStateOf(entry?.deadline.orEmpty()) }
+    var planned by remember(editor) { mutableStateOf(entry?.date ?: today().legacyText()) }
+    var repeatMode by remember(editor) { mutableStateOf(entry?.repeatType ?: "day") }
+    var days by remember(editor) { mutableStateOf(entry?.deadlineDays.orEmpty()) }
+    var repeatValue by remember(editor) { mutableStateOf(when (val value = entry?.repeatValue) {
+        is JsonArray -> value.joinToString(", ") { it.jsonPrimitive.content }
+        is JsonPrimitive -> value.content
+        else -> "1"
+    }) }
+    var startDate by remember(editor) {
+        mutableStateOf(entry?.starts?.replace(' ', 'T')?.substringBefore('T')?.takeIf(String::isNotBlank)?.let {
+            runCatching { LocalDate.parse(it).legacyText() }.getOrNull()
+        } ?: editor.initialDate)
+    }
+    var startTime by remember(editor) {
+        mutableStateOf(entry?.starts?.drop(11)?.take(5)?.takeIf(String::isNotBlank)
+            ?: editor.initialHour?.let { "${it.toString().padStart(2, '0')}:00" }.orEmpty())
+    }
+    var endTime by remember(editor) {
+        mutableStateOf(entry?.ends?.drop(11)?.take(5)?.takeIf(String::isNotBlank)
+            ?: editor.initialHour?.let { "${((it + 1) % 24).toString().padStart(2, '0')}:00" }.orEmpty())
+    }
+    var infoOpen by remember(editor) { mutableStateOf(editor.initialDate.isNotBlank()) }
+    var attachmentsOpen by remember(editor) { mutableStateOf(false) }
+    var showDeadlinePicker by remember(editor) { mutableStateOf(false) }
+    var validation by remember(editor) { mutableStateOf("") }
+    val kept = remember(editor) { mutableStateListOf<Attachment>().apply { addAll(entry?.attachments.orEmpty()) } }
+    val added = remember(editor) { mutableStateListOf<DraftAttachment>() }
+    val edits = remember(editor) { mutableStateMapOf<String, DraftPhotoEdit>() }
+    var crop by remember(editor) { mutableStateOf<DraftCrop?>(null) }
+    suspend fun addFiles(files: List<LocalFile>) {
+        added.addAll(files.map { file -> DraftAttachment(file, controller.platform.localAttachment(file)) })
+    }
+    fun openCrop(id: String, attachment: AttachmentLink) = controller.work {
+        crop = DraftCrop(id, attachment, controller.platform.attachmentFile(attachment, "preview"))
+    }
+    val length = remember(text) { text.count { it !in '\uDC00'..'\uDFFF' } }
+    val name = remember(text) { text.trim().replace(Regex("\\s+"), " ") }
+    val duplicate = !note && name.isNotEmpty() && state.tasks.any {
+        it.id != entry?.id && it.group == group && it.title.trim().replace(Regex("\\s+"), " ").equals(name, true)
+    }
+    val title = when (editor.section) {
+        "notes" -> if (entry == null) "Новая заметка" else "Редактирование заметки"
+        "repeat_tasks" -> if (entry == null) "Новое повторяющееся дело" else "Редактирование повторяющегося дела"
+        "postponed" -> if (entry == null) "Новое отложенное дело" else "Редактирование отложенного дела"
+        else -> if (entry == null) "Новое дело" else "Редактирование дела"
+    }
+    val close = { controller.editor = null }
+    fun save() {
+        if (controller.busy || text.isBlank() || length > 1000) return
+        val period = if (mode == "execution_period") legacyDate(startDate) else null
+        val periodEnd = period?.let { date ->
+            val savedEnd = entry?.ends?.takeIf { end ->
+                entry.starts.take(10) == date.toString() && end.drop(11).take(5) == endTime
+            }?.take(10)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            executionEndDate(date, startTime, endTime, savedEnd)
+        }
+        validation = when {
+            mode == "execution_period" && periodEnd == null ->
+                "Выберите дату и укажите время начала и конца выполнения."
+            mode == "deadline" && !repeating && legacyDate(deadline) == null -> "Выберите дедлайн."
+            postponed && legacyDate(planned) == null -> "Выберите дату появления дела."
+            else -> ""
+        }
+        if (validation.isNotEmpty()) return
+        controller.work {
+            controller.update("save", "section" to editor.section, "group" to group,
+                "id" to entry?.id, "text" to text, "kept" to kept.map(Attachment::id),
+                "added" to added.map { jsonObject("name" to it.file.name, "path" to it.file.path) },
+                "edits" to JsonObject(edits.mapNotNull { (id, value) -> value.edit.json()?.let { id to it } }.toMap()),
+                "priority" to if (mode == "priority") priority else "Неважно",
+                "reminder" to reminder, "collapse" to collapsed,
+                "info_type" to mode, "deadline" to if (mode == "deadline" && !repeating) deadline else "",
+                "execution_start" to if (period != null) "${period}T$startTime" else "",
+                "execution_end" to if (periodEnd != null) "${periodEnd}T$endTime" else "",
+                "planned" to planned, "repeat_type" to repeatMode, "repeat_value" to repeatValue,
+                "deadline_days" to if (mode == "deadline") days else "",
+            )
+            close()
+        }
+    }
+
+    DiaryScreen(title, close, controller.platform.mobile) {
+        Column(Modifier.fillMaxWidth().weight(1f).diaryPanel(22).verticalScroll(rememberScrollState()).padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (entry == null && !note && !repeating && !postponed) {
+                val shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+                Text("Не создавайте одинаковые дела", Modifier.fillMaxWidth()
+                    .background(colors.warningSurface, shape).border(1.dp, colors.warningBorder, shape).padding(horizontal = 16.dp, vertical = 8.dp),
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, color = colors.warning)
+            }
+            Text(if (note) "Введите текст заметки" else "Введите название дела", style = MaterialTheme.typography.bodyLarge)
+            DiaryField(text, { text = it; validation = "" }, if (note) "Текст заметки" else "Название дела", multiline = true)
+            Text("$length/1000 символов", Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodySmall,
+                color = if (length > 1000) colors.danger else colors.muted)
+            if (duplicate) Text("В этой группе уже есть дело с таким названием.", color = colors.warning)
+            EditorCheckbox(if (note) "Сворачивать ли заметку" else "Сворачивать ли дело", collapsed || length > 500, length <= 500) {
+                collapsed = it
+            }
+            if (!note || entry == null && groups.size > 1) Choice(if (note) "Группа заметок" else "Группа дел",
+                group, groups.map { it.id to it.name }) { group = it }
+            if (!note && !repeating && !postponed && entry == null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    DiaryAction("Сегодня", minHeight = 34.dp) { mode = "deadline"; deadline = today().legacyText() }
+                    DiaryAction("Дата", minHeight = 34.dp) { showDeadlinePicker = true }
+                    DiaryAction("Время", minHeight = 34.dp) {
+                        if (startDate.isBlank()) startDate = deadline.ifBlank { editor.initialDate.ifBlank { today().legacyText() } }
+                        mode = "execution_period"
+                        infoOpen = true
+                    }
+                    if (mode == "deadline" || mode == "execution_period") {
+                        SymbolButton(DiarySymbol.CLOSE, "Убрать дату и время", size = 34.dp, radius = 17.dp) {
+                            mode = "created_date"; deadline = ""; startDate = ""; startTime = ""; endTime = ""; infoOpen = false
+                        }
+                    }
+                }
+            }
+            if (mode == "deadline" && !repeating && !note) {
+                DiaryDate(deadline, { deadline = it }, "Дедлайн дела")
+            }
+            if (repeating) {
+                Choice("Тип повторения", repeatMode, listOf("day" to "Дни", "week" to "Неделя", "month" to "Месяц", "year" to "Год")) {
+                    repeatMode = it
+                    repeatValue = if (it == "year") "01-01" else "1"
+                }
+                if (repeatMode == "week") {
+                    val selected = repeatValue.split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс").forEachIndexed { index, day ->
+                            val number = index + 1
+                            FilterChip(selected = number in selected, onClick = {
+                                val next = if (number in selected) selected - number else selected + number
+                                repeatValue = next.sorted().joinToString(", ")
+                            }, label = { Text(day) })
+                        }
+                    }
+                } else DiaryField(repeatValue, { repeatValue = it }, when (repeatMode) {
+                    "year" -> "День и месяц · ДД-ММ"
+                    "month" -> "Число месяца"
+                    else -> "Интервал в днях"
+                }, numeric = repeatMode != "year")
+            }
+            if (postponed) DiaryDate(planned, { planned = it }, "Дата появления")
+            if (!note) ControlledCategory("Дополнительная информация", DiarySymbol.INFO_OUTLINE, infoOpen, { infoOpen = it }) {
+                EditorCheckbox("Напоминать о деле", reminder) { reminder = it }
+                Text("Выберите дополнительную информацию о деле", style = MaterialTheme.typography.bodyLarge)
+                Choice("", mode, listOf("created_date" to "Дата создания дела", "deadline" to "Дедлайн дела",
+                    "priority" to "Важность дела", "execution_period" to "Период выполнения")) { mode = it; validation = "" }
+                if (mode == "priority") Choice("Важность дела", priority, listOf("Неважно", "Важно", "Очень важно").map { it to it }) {
+                    priority = it
+                }
+                if (mode == "execution_period") {
+                    DiaryDate(startDate, { startDate = it }, "Дата выполнения")
+                    Text("Начало выполнения")
+                    DiaryField(startTime, { startTime = formatClockInput(it, startTime); validation = "" }, "ЧЧ:ММ", numeric = true)
+                    Text("Конец выполнения")
+                    DiaryField(endTime, { endTime = formatClockInput(it, endTime); validation = "" }, "ЧЧ:ММ", numeric = true)
+                }
+                if (mode == "deadline" && repeating) DiaryField(days, { days = it }, "Дней до дедлайна", numeric = true)
+            }
+            ControlledCategory("Прикрепление файлов", DiarySymbol.ATTACH_FILE, attachmentsOpen, { attachmentsOpen = it }) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DiaryAction("Прикрепить файл", icon = DiarySymbol.ATTACH_FILE) {
+                        controller.work { controller.platform.pickFile("*/*")?.let { addFiles(listOf(it)) } }
+                    }
+                    DiaryAction("Вставить из буфера", icon = DiarySymbol.CONTENT_COPY) {
+                        controller.work {
+                            val files = controller.platform.clipboardFiles()
+                            if (files.isEmpty()) controller.notify("В буфере обмена нет файлов.")
+                            addFiles(files)
+                        }
+                    }
+                }
+                kept.forEach { file ->
+                    val attachment = file.link(editor.section, checkNotNull(entry))
+                    val changed = edits[file.id]
+                    AttachmentRow(controller, attachment, changed?.edit?.json(), changed?.name ?: file.name,
+                        openEditor = { openCrop(file.id, attachment) },
+                        remove = { kept.remove(file); edits.remove(file.id) })
+                }
+                added.forEach { draft ->
+                    val id = draft.file.path
+                    val changed = edits[id]
+                    AttachmentRow(controller, draft.link, changed?.edit?.json(), changed?.name ?: draft.link.name,
+                        openEditor = { openCrop(id, draft.link) },
+                        remove = { added.remove(draft); edits.remove(id) })
+                }
+            }
+            if (validation.isNotEmpty()) Text(validation, color = colors.danger)
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                DiaryAction(if (entry != null) "Сохранить" else if (note) "Добавить заметку" else "Добавить дело",
+                    primary = true, enabled = !controller.busy && length <= 1000, onClick = ::save)
+                DiaryAction("Отмена", onClick = close)
+            }
+        }
+    }
+    if (showDeadlinePicker) DateSelection(deadline, { showDeadlinePicker = false }) {
+        deadline = it
+        mode = "deadline"
+        validation = ""
+    }
+    crop?.let { (id, attachment, file) ->
+        ImageCropDialog(controller.platform, file, edits[id]?.edit ?: PhotoEdit(), dismiss = { crop = null }) { edit ->
+            val change = edit.json()
+            if (change == null) edits.remove(id)
+            else {
+                val edited = controller.platform.attachmentFile(attachment, edit = change)
+                edits[id] = DraftPhotoEdit(edited.name, edit)
+            }
+            crop = null
+        }
+    }
+}
+
+@Composable
+private fun EditorCheckbox(label: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Checkbox,
+        onValueChange = change), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, null, enabled = enabled, modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp))
+        Text(label, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+private val timeFormat = Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]")
+internal fun executionEndDate(date: LocalDate, start: String, end: String, savedEnd: LocalDate? = null): LocalDate? {
+    if (!timeFormat.matches(start) || !timeFormat.matches(end)) return null
+    if (savedEnd != null && savedEnd > date) return savedEnd
+    if (start < end) return date
+    return if (end == "00:00" && start != end && date < LocalDate(9999, 12, 31)) date.plus(1, DateTimeUnit.DAY) else null
+}
+
+internal fun formatClockInput(input: String, previous: String): String {
+    val filtered = input.filter { it in '0'..'9' || it == ':' }.take(5)
+    if (filtered.length <= 2 || Regex("[0-9]{0,2}:[0-9]{0,2}").matches(filtered)) return filtered
+    if (':' in filtered) return previous
+    val digits = filtered.take(4)
+    return digits.take(2) + ":" + digits.drop(2)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DiaryDate(value: String, change: (String) -> Unit, label: String) {
+    var show by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        DiaryField(value, change, "$label · ДД-ММ-ГГГГ", Modifier.weight(1f))
+        SymbolButton(DiarySymbol.CALENDAR_MONTH, "Выбрать дату", size = 40.dp, radius = 20.dp) { show = true }
+    }
+    if (show) DateSelection(value, { show = false }, change)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DateSelection(value: String, dismiss: () -> Unit, change: (String) -> Unit) {
+    val picker = rememberDatePickerState(initialSelectedDateMillis = legacyDate(value)
+        ?.atStartOfDayIn(TimeZone.UTC)?.toEpochMilliseconds())
+    DatePickerDialog(onDismissRequest = dismiss,
+        confirmButton = { TextButton(onClick = {
+            picker.selectedDateMillis?.let { change(Instant.fromEpochMilliseconds(it).toLocalDateTime(TimeZone.UTC).date.legacyText()) }
+            dismiss()
+        }) { Text("Выбрать") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Отмена") } }) { DatePicker(picker) }
+}
+

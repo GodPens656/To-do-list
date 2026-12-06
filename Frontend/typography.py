@@ -3,33 +3,10 @@
 import flet as ft
 
 
-FONT_FAMILY_OPTIONS = (
-    ("default", "Системный (по умолчанию)"),
-    ("PT Sans", "PT Sans"),
-    ("PT Serif", "PT Serif"),
-    ("Ubuntu", "Ubuntu"),
-    ("MonoSpace", "MonoSpace (regular)"),
+from Backend.preferences import (
+    FONT_ASSETS, FONT_FAMILY_OPTIONS, FONT_SCALES, FONT_SIZE_OPTIONS,
+    normalize_font_family, normalize_font_size,
 )
-FONT_ASSETS = {
-    "PT Sans": "fonts/PTSans-Regular.ttf",
-    "PT Serif": "fonts/PTSerif-Regular.ttf",
-    "Ubuntu": "fonts/Ubuntu-Regular.ttf",
-    "MonoSpace": "fonts/RobotoMono-Regular.ttf",
-}
-FONT_SIZE_OPTIONS = (
-    ("small", "Маленький"),
-    ("medium", "Средний"),
-    ("large", "Большой"),
-)
-FONT_SCALES = {"small": 0.85, "medium": 1.0, "large": 1.2}
-
-
-def normalize_font_family(value):
-    return value if isinstance(value, str) and value in FONT_ASSETS else "default"
-
-
-def normalize_font_size(value):
-    return value if isinstance(value, str) and value in FONT_SCALES else "medium"
 
 
 def scaled_text_size(page, size):

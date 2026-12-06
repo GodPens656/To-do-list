@@ -1,0 +1,249 @@
+package ru.diary.compose
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.swing.Swing
+import kotlinx.coroutines.withContext
+import kotlinx.datetime.TimeZone
+import java.awt.Desktop
+import java.awt.EventQueue
+import java.awt.FileDialog
+import java.awt.Frame
+import java.awt.SystemTray
+import java.awt.Toolkit
+import java.awt.TrayIcon
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.Transferable
+import java.awt.datatransfer.UnsupportedFlavorException
+import java.awt.image.BufferedImage
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import javax.imageio.ImageIO
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+fun main() = application {
+    val platform = remember { DesktopDiary() }
+    val controller = rememberDiaryController(platform)
+    var windowReady by remember { mutableStateOf(false) }
+    DisposableEffect(platform) { onDispose(platform::close) }
+    if (controller.firstFrameReady) SideEffect { windowReady = true }
+    if (windowReady) {
+        Window(onCloseRequest = ::exitApplication, title = "Дневник",
+            state = rememberWindowState(width = 1050.dp, height = 750.dp),
+            onPreviewKeyEvent = { event ->
+                val back = platform.back
+                if (event.key == Key.Escape && event.type == KeyEventType.KeyUp && back != null) { back(); true } else false
+            }) {
+            DiaryApp(controller)
+        }
+    }
+}
+
+@Composable
+internal actual fun DiaryBackHandler(platform: DiaryPlatform, enabled: Boolean, onBack: () -> Unit) {
+    val desktop = platform as DesktopDiary
+    val callback by rememberUpdatedState(onBack)
+    DisposableEffect(desktop, enabled) {
+        desktop.back = if (enabled) { { callback() } } else null
+        onDispose { desktop.back = null }
+    }
+}
+
+private class DesktopDiary : DiaryPlatform {
+    override val mobile = false
+    private val source = System.getenv("DIARY_SOURCE_DIR")?.let(::File)
+    private val dataRoot = System.getenv("DIARY_DATA_DIR")?.let(::File) ?: source
+        ?: File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "Diary")
+    override val needsSetup = false
+    var back: (() -> Unit)? = null
+    private var child: Process? = null
+    private var reader: BufferedReader? = null
+    private var writer: BufferedWriter? = null
+    private val reminderExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "diary-reminders").apply { isDaemon = true }
+    }
+    private var reminder: ReminderPlan? = null
+    private var reminderFuture: ScheduledFuture<*>? = null
+    private var reminderTime: Instant? = null
+    private var trayIcon: TrayIcon? = null
+
+    @Synchronized
+    private fun startBridge() {
+        if (child?.isAlive == true) return
+        dataRoot.mkdirs()
+        val command = if (source != null) {
+            listOf(System.getenv("DIARY_PYTHON") ?: "python", source.resolve("diary_bridge.py").absolutePath)
+        } else {
+            listOf(File(System.getProperty("compose.application.resources.dir"))
+                .resolve("backend/DiaryBackend/DiaryBackend.exe").absolutePath)
+        }
+        val process = ProcessBuilder(command + dataRoot.absolutePath).directory(dataRoot)
+            .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        child = process
+        reader = process.inputStream.bufferedReader(Charsets.UTF_8)
+        writer = process.outputStream.bufferedWriter(Charsets.UTF_8)
+    }
+
+    override suspend fun exchange(request: String): String = withContext(Dispatchers.IO) {
+        synchronized(this@DesktopDiary) {
+            startBridge()
+            writer!!.apply { write(request); newLine(); flush() }
+            reader!!.readLine() ?: error("Бэкенд Дневника завершил работу.")
+        }
+    }
+
+    override fun applyReminders(plan: ReminderPlan) {
+        reminderExecutor.execute {
+            val now = Clock.System.now()
+            val old = reminder
+            reminder = plan
+            val zone = TimeZone.currentSystemDefault()
+            val target = reminderTime?.takeIf { it > now && plan.sameSchedule(old) } ?: plan.next(now, zone)
+            schedule(target)
+        }
+    }
+
+    private fun schedule(target: Instant?) {
+        reminderFuture?.cancel(false)
+        reminderTime = target
+        if (target == null) return
+        reminderFuture = reminderExecutor.schedule({
+            reminder?.let { plan ->
+                val now = Clock.System.now()
+                val zone = TimeZone.currentSystemDefault()
+                if (plan.allowed(now, zone) == now) showReminders(plan.messages(now, zone))
+                schedule(plan.next(now, zone))
+            }
+        }, (target - Clock.System.now()).inWholeMilliseconds.coerceAtLeast(0), TimeUnit.MILLISECONDS)
+    }
+
+    private fun showReminders(messages: List<String>) = EventQueue.invokeLater {
+        if (!SystemTray.isSupported()) return@invokeLater
+        val icon = trayIcon ?: TrayIcon(BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB).apply {
+            createGraphics().useGraphics { graphics ->
+                graphics.color = java.awt.Color(76, 110, 211)
+                graphics.fillRoundRect(0, 0, 32, 32, 8, 8)
+                graphics.color = java.awt.Color.WHITE
+                graphics.drawString("✓", 10, 20)
+            }
+        }, "Дневник").also { SystemTray.getSystemTray().add(it); trayIcon = it }
+        icon.displayMessage("To-do", messages.joinToString("\n"), TrayIcon.MessageType.INFO)
+    }
+
+    override fun testReminder() = showReminders(listOf("Не забывайте о своих делах"))
+    override fun requestNotificationPermission() = Unit
+    override fun requestExactAlarmPermission() = Unit
+
+    private suspend fun select(mode: Int, title: String, name: String? = null): File? = withContext(Dispatchers.Swing) {
+        FileDialog(null as Frame?, title, mode).let { dialog ->
+            try {
+                dialog.file = name
+                dialog.isVisible = true
+                dialog.file?.let { File(dialog.directory, it) }
+            } finally { dialog.dispose() }
+        }
+    }
+
+    override suspend fun pickFile(mime: String): LocalFile? =
+        select(FileDialog.LOAD, "Выберите файл")?.let { LocalFile(it.name, it.absolutePath) }
+
+    override suspend fun saveFile(mime: String, name: String, from: LocalFile) {
+        val target = select(FileDialog.SAVE, "Сохранить файл", name) ?: return
+        withContext(Dispatchers.IO) { File(from.path).copyTo(target, overwrite = true) }
+    }
+
+    override suspend fun temporaryFile(name: String): LocalFile = withContext(Dispatchers.IO) {
+        val root = Files.createTempDirectory("diary-files-").toFile()
+        val safeName = name.substringAfterLast('/').substringAfterLast('\\').takeIf { it.isNotBlank() && it !in setOf(".", "..") } ?: "attachment"
+        root.deleteOnExit()
+        val file = root.resolve(safeName).also(File::deleteOnExit)
+        LocalFile(file.name, file.absolutePath)
+    }
+
+    override suspend fun readFile(file: LocalFile) = withContext(Dispatchers.IO) { File(file.path).readBytes() }
+
+    override suspend fun copyFile(file: LocalFile, picture: LocalFile?) {
+        val source = File(file.path)
+        val bitmap = picture?.let { withContext(Dispatchers.IO) { ImageIO.read(File(it.path)) } }
+        val clipboardData = object : Transferable {
+            override fun getTransferDataFlavors() = if (bitmap == null) arrayOf(DataFlavor.javaFileListFlavor)
+                else arrayOf(DataFlavor.javaFileListFlavor, DataFlavor.imageFlavor)
+
+            override fun isDataFlavorSupported(flavor: DataFlavor) = flavor in transferDataFlavors
+
+            override fun getTransferData(flavor: DataFlavor): Any = when {
+                flavor == DataFlavor.javaFileListFlavor -> listOf(source)
+                flavor == DataFlavor.imageFlavor && bitmap != null -> bitmap
+                else -> throw UnsupportedFlavorException(flavor)
+            }
+        }
+        withContext(Dispatchers.Swing) { Toolkit.getDefaultToolkit().systemClipboard.setContents(clipboardData, null) }
+    }
+
+    override suspend fun clipboardFiles(): List<LocalFile> = withContext(Dispatchers.Swing) {
+        val content = Toolkit.getDefaultToolkit().systemClipboard.getContents(null) ?: return@withContext emptyList()
+        if (content.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+            return@withContext (content.getTransferData(DataFlavor.javaFileListFlavor) as List<*>)
+                .filterIsInstance<File>().filter(File::isFile).map { LocalFile(it.name, it.absolutePath) }
+        }
+        if (!content.isDataFlavorSupported(DataFlavor.imageFlavor)) return@withContext emptyList()
+        val image = content.getTransferData(DataFlavor.imageFlavor) as java.awt.Image
+        val file = temporaryFile("clipboard.png")
+        val rendered = BufferedImage(image.getWidth(null), image.getHeight(null), BufferedImage.TYPE_INT_ARGB)
+        rendered.createGraphics().useGraphics { it.drawImage(image, 0, 0, null) }
+        withContext(Dispatchers.IO) { ImageIO.write(rendered, "png", File(file.path)) }
+        listOf(file)
+    }
+
+    override suspend fun clipboardText(): String = withContext(Dispatchers.Swing) {
+        val content = Toolkit.getDefaultToolkit().systemClipboard.getContents(null) ?: return@withContext ""
+        if (content.isDataFlavorSupported(DataFlavor.stringFlavor)) content.getTransferData(DataFlavor.stringFlavor).toString() else ""
+    }
+
+    override suspend fun copyText(value: String) = withContext(Dispatchers.Swing) {
+        Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(value), null)
+    }
+
+    override suspend fun openFile(file: LocalFile) {
+        if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            call("open_attachment", "path" to file.path)
+        } else withContext(Dispatchers.IO) {
+            Desktop.getDesktop().open(File(file.path))
+        }
+    }
+
+    override suspend fun configureDropbox(file: LocalFile?) = withContext(Dispatchers.IO) {
+        if (file != null) {
+            val source = File(file.path)
+            require(source.length() in 1..16_384) { "Некорректный файл конфигурации Dropbox." }
+            validateDropboxConfig(diaryJson.parseToJsonElement(source.readText().trimStart('\uFEFF')))
+            dataRoot.mkdirs()
+            source.copyTo(dataRoot.resolve("diary-config.json"), overwrite = true)
+        }
+        Unit
+    }
+
+    fun close() {
+        reminderExecutor.shutdownNow()
+        trayIcon?.let { SystemTray.getSystemTray().remove(it) }
+        child?.destroy()
+    }
+}
+
+private inline fun java.awt.Graphics2D.useGraphics(draw: (java.awt.Graphics2D) -> Unit) {
+    try { draw(this) } finally { dispose() }
+}

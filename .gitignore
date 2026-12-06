@@ -40,3 +40,11 @@ Desktop.ini
 /.codex-remote-attachments
 /backups-firefox
 /.codex-attachments
+/kotlin/.gradle/
+/kotlin/.kotlin/
+/kotlin/build/
+/kotlin/app/build/
+/kotlin/local.properties
+/.diary-key
+/diary-config.json
+/.venv-kotlin/

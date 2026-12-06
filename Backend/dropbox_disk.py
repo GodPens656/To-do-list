@@ -14,17 +14,22 @@ from dropbox import exceptions, files
 import requests
 
 
+DROPBOX_CREDENTIAL_FIELDS = (
+    "DROPBOX_ACCESS_TOKEN", "DROPBOX_REFRESH_TOKEN", "DROPBOX_APP_KEY", "DROPBOX_APP_SECRET",
+)
+
+
 def load_dropbox_credentials():
     """Environment variables override secret.py, including empty values."""
-    try:
-        settings = importlib.import_module("secret")
-    except ModuleNotFoundError as exc:
-        if exc.name != "secret":
-            raise
-        settings = None
+    settings = None
+    if any(key not in os.environ for key in DROPBOX_CREDENTIAL_FIELDS):
+        try:
+            settings = importlib.import_module("secret")
+        except ModuleNotFoundError as exc:
+            if exc.name != "secret":
+                raise
     values = {}
-    for key in ("DROPBOX_ACCESS_TOKEN", "DROPBOX_REFRESH_TOKEN",
-                "DROPBOX_APP_KEY", "DROPBOX_APP_SECRET"):
+    for key in DROPBOX_CREDENTIAL_FIELDS:
         value = os.environ.get(key, getattr(settings, key, ""))
         if not isinstance(value, str):
             raise ValueError(f"{key} должен быть строкой.")

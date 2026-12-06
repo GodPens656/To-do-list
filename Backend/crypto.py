@@ -11,15 +11,17 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
-try:
-    from secret import ENCRYPTION_KEYWORD as KEYWORD
-except ModuleNotFoundError as error:
-    if error.name != "secret":
-        raise
-    raise RuntimeError(
-        "Не найден secret.py. Скопируйте secret.example.py в secret.py "
-        "и заполните настройки согласно README.md."
-    ) from error
+KEYWORD = os.environ.get("ND_ENCRYPTION_KEYWORD")
+if KEYWORD is None:
+    try:
+        from secret import ENCRYPTION_KEYWORD as KEYWORD
+    except ModuleNotFoundError as error:
+        if error.name != "secret":
+            raise
+        raise RuntimeError(
+            "Не найден secret.py. Скопируйте secret.example.py в secret.py "
+            "и заполните настройки согласно README.md."
+        ) from error
 
 if not isinstance(KEYWORD, str) or not KEYWORD.strip():
     raise ValueError("Задайте непустой ENCRYPTION_KEYWORD в secret.py.")

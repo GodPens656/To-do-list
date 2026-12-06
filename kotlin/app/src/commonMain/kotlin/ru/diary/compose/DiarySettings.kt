@@ -1,0 +1,643 @@
+package ru.diary.compose
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.isoDayNumber
+import kotlinx.serialization.json.*
+
+private val titles = mapOf(
+    "settings" to "Настройки", "general" to "Общие настройки", "customize" to "Кастомизация",
+    "notifications" to "Уведомления", "security" to "Безопасность", "account" to "Авторизация",
+    "info" to "Примечания", "achievements" to "Достижения",
+    "groups" to "Группы дел и заметок", "group_new" to "Новая группа", "group_join" to "Подключить общую группу",
+    "special" to "Особые дела", "schedules" to "Расписания",
+)
+
+@Composable
+internal fun SettingsPage(controller: DiaryController, state: DiaryState, page: String) {
+    val title = titles[page] ?: if (page.startsWith("share:")) "Сделать группу общей" else "Редактирование группы"
+    val mobile = controller.platform.mobile
+    DiaryScreen(title, controller::back, mobile) {
+        if (page == "groups") {
+            GroupsSettings(controller, state, Modifier.weight(1f))
+            return@DiaryScreen
+        }
+        val inset = if (mobile) 10.dp else 15.dp
+        Column(Modifier.weight(1f).fillMaxWidth().diaryPanel(16).verticalScroll(rememberScrollState()).padding(inset),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            when (page) {
+                "settings" -> SettingsCategories(controller, state)
+                "general" -> GeneralSettings(controller, state)
+                "schedules" -> {
+                    CategoryRow("Расписание на день", DiarySymbol.TODAY) { controller.open("calendar") }
+                    CategoryRow("Расписание на месяц", DiarySymbol.CALENDAR_MONTH) { controller.open("calendar_month") }
+                }
+                "customize" -> Customize(controller, state)
+                "notifications" -> Notifications(controller, state)
+                "special" -> SpecialTasksSettings(controller, state)
+                "security" -> PasswordSettings(controller, state)
+                "account" -> AccountSettings(controller, state)
+                "info" -> Text(state.usageNotes, Modifier.padding(8.dp))
+                "achievements" -> Achievements(controller, state)
+                "group_new", "group_join" -> GroupForm(controller, page == "group_join")
+                else -> state.groups.firstOrNull { it.id == page.substringAfter(':') }?.let { group ->
+                    if (page.startsWith("share:")) ShareGroupSetting(controller, group)
+                    else GroupSettings(controller, group)
+                }
+            }
+            if (page != "settings" && page !in setOf("group_new", "group_join")) {
+                DiaryAction("Назад", onClick = controller::back)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCategories(controller: DiaryController, state: DiaryState) {
+    CategoryRow("Особые дела", DiarySymbol.AUTO_AWESOME) { controller.open("special") }
+    CategoryRow("Кастомизация", DiarySymbol.PALETTE) { controller.open("customize") }
+    CategoryExpansion("Управление делами", DiarySymbol.CHECKLIST) { ManageTasks(controller, state) }
+    CategoryExpansion("Общие настройки", DiarySymbol.TUNE) { GeneralSettings(controller, state) }
+    if (controller.platform.mobile) DiaryAction("Обновить дела", icon = DiarySymbol.REFRESH) { controller.refresh() }
+    CategoryRow("Расписания", DiarySymbol.CALENDAR_MONTH) { controller.open("schedules") }
+    CategoryRow("Безопасность", DiarySymbol.LOCK) { controller.open("security") }
+    CategoryRow("Уведомления", DiarySymbol.NOTIFICATIONS) { controller.open("notifications") }
+    CategoryRow("Примечания", DiarySymbol.STICKY_NOTE_2) { controller.open("info") }
+    CategoryRow("Достижения", DiarySymbol.EMOJI_EVENTS) { controller.open("achievements") }
+    CategoryRow("Игра при загрузке", DiarySymbol.SPORTS_ESPORTS) { controller.open("game") }
+    DiaryAction("Назад", onClick = controller::back)
+    if (state.version.isNotBlank()) Text("Версия: ${state.version}", style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun GeneralSettings(controller: DiaryController, state: DiaryState) {
+    val settings = state.settings
+    SettingSwitch("Разделитель внизу приложения\n(для телефона)", settings.flag("border")) { controller.settings("border", it) }
+    SettingSwitch("Окно загрузки/обновления дел", settings.flag("load_screen", true)) { controller.settings("load_screen", it) }
+    SettingSwitch("Открытие списка повторяющихся и отложенных как отдельные диалоги",
+        settings.flag("special_tasks_separate_dialogs")) { controller.settings("special_tasks_separate_dialogs", it) }
+    val group = controller.groupFor(state)
+    if (group.id != ALL_TASKS) GroupDisplaySettings(controller, group)
+    DiaryAction("Данные и Dropbox") { controller.open("account") }
+}
+
+@Composable
+private fun GroupDisplaySettings(controller: DiaryController, group: Group) {
+    fun save(key: String, value: Boolean) = controller.perform("group_preferences", "group_id" to group.id, key to value)
+    val notes = group.type == "notes"
+    SettingSwitch(if (notes) "Разделять заметки по датам" else "Разделять дела по датам", group.splitByDates) { save("split_by_dates", it) }
+    SettingSwitch(if (notes) "Подписывать дату создания заметок" else "Подписывать дату создания дел", group.showCreatedDate) { save("show_created_date", it) }
+    SettingSwitch("Название текущей группы", group.showTitle) { save("show_group_title", it) }
+    SettingSwitch(if (notes) "Счётчик заметок" else "Счётчик выполненных дел", group.showCompletionCounter) { save("show_completion_counter", it) }
+}
+
+@Composable
+private fun ManageTasks(controller: DiaryController, state: DiaryState) {
+    val group = controller.groupFor(state)
+    val byGroup = group.id != ALL_TASKS && group.type == "tasks"
+    var local by remember(group.id) { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(local, { local = it }, enabled = byGroup)
+        Text("Только для этой группы")
+    }
+    for ((label, completed) in listOf("Удалить все дела" to null, "Удалить все невыполненные дела" to false,
+        "Удалить все выполненные дела" to true)) {
+        DiaryAction(label) {
+            controller.alert = Confirmation(label, if (local) "Группа: ${group.name}" else "Удалить выбранные дела?") {
+                controller.perform("delete_tasks", "group" to group.id.takeIf { local }, "status" to completed)
+            }
+        }
+    }
+    DiaryAction("Создать резервную копию", icon = DiarySymbol.BACKUP, enabled = state.account.isNotBlank()) {
+        controller.perform("backup")
+    }
+    DiaryAction("Восстановить из ZIP") { controller.archive(false) }
+    DiaryAction("Сохранить ZIP") { controller.archive(true) }
+}
+
+@Composable
+private fun SpecialTasksSettings(controller: DiaryController, state: DiaryState) {
+    val separate = state.settings.flag("special_tasks_separate_dialogs")
+    for ((section, title, entries) in listOf(
+        Triple("repeat_tasks", "Повторяющиеся дела", state.repeats),
+        Triple("postponed", "Отложенные дела", state.postponed),
+    )) {
+        if (separate) DiaryButton(title, Modifier.fillMaxWidth()) { controller.open(section) }
+        else {
+            var expanded by remember(section) { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                DiaryButton(title, Modifier.weight(1f)) { expanded = !expanded }
+                DiaryIcon("plusS", "+", "Добавить дело") { controller.editor = EditorData(section, "default") }
+            }
+            if (expanded) {
+                if (entries.isEmpty()) Text("Нет дел", Modifier.padding(8.dp))
+                else LazyColumn(Modifier.heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(entries, key = Entry::id) { entry ->
+                        EntryCard(controller, entry, section, state.settings.flag("dialog_animations", true))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingSwitch(label: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked, change)
+    }
+}
+
+private val styles = listOf("chatgpt" to "Минималистичная (по умолчанию)", "improved" to "Минималистичная (синяя)",
+    "improved_green" to "Минималистичная (зелёная)", "improved_purple" to "Минималистичная (фиолетовая)",
+    "nord" to "Nord", "oled" to "OLED", "oled_green" to "OLED (зелёная)")
+private val wallpapers = listOf("none" to "Без обоев", "aurora" to "Северное сияние", "bubbles" to "Пузыри",
+    "stars" to "Звёзды", "waves" to "Волны", "gradient" to "Переливы")
+private val panelPositions = listOf("top" to "Сверху", "bottom" to "Снизу", "left" to "Слева", "right" to "Справа")
+private val iconPacks = listOf("flet" to "Flet (Material Icons)", "minimalistic" to "Минималистичный (по умолчанию)",
+    "minimalistic-blue" to "Минималистичный (синий)", "old" to "Ранний", "custom" to "Свой вариант")
+private val accentColors = listOf(
+    "default" to "По умолчанию", "custom" to "Свой цвет", "red" to "Красный", "pink" to "Розовый",
+    "purple" to "Фиолетовый", "deep_purple" to "Тёмно-фиолетовый", "indigo" to "Индиго", "blue" to "Синий",
+    "light_blue" to "Голубой", "cyan" to "Циан", "teal" to "Бирюзовый", "green" to "Зелёный",
+    "light_green" to "Светло-зелёный", "lime" to "Лайм", "yellow" to "Жёлтый", "amber" to "Янтарный",
+    "orange" to "Оранжевый", "deep_orange" to "Тёмно-оранжевый", "brown" to "Коричневый",
+    "blue_grey" to "Серо-синий", "grey" to "Серый", "black" to "Чёрный", "white" to "Белый")
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun Customize(controller: DiaryController, state: DiaryState) {
+    val settings = state.settings
+    val colors = LocalDiaryColors.current
+    val preference = settings.value("button_bg_mode", "default")
+    val pack = settings.value("icon_pack", "minimalistic")
+    var offerIconUpload by remember { mutableStateOf(false) }
+    var picker by remember { mutableStateOf(false) }
+    Choice("Тема приложения", settings.value("theme_style", "chatgpt"), styles) { controller.settings("theme_style", it) }
+    Text("Светлый или тёмный вариант выбирается по настройке устройства.", color = colors.muted, style = MaterialTheme.typography.bodySmall)
+    HorizontalDivider(color = colors.softBorder)
+    Text("Эффект:")
+    val effects = listOf("none" to "Нет", "liquid_glass_half" to "Liquid glass 0,5x") +
+        if (controller.platform.mobile) emptyList() else listOf("liquid_glass" to "Liquid glass")
+    Choice("", settings.value("theme_effect", "liquid_glass_half"), effects) { controller.settings("theme_effect", it) }
+    HorizontalDivider(color = colors.softBorder)
+    val wallpaper = settings.value("animated_wallpaper", "waves")
+    Choice("Анимированные обои", wallpaper, wallpapers) {
+        controller.settings("animated_wallpaper", it)
+    }
+    var intensity by remember(settings.value("wallpaper_intensity")) {
+        mutableStateOf(settings.value("wallpaper_intensity", "60").toFloatOrNull() ?: 60f)
+    }
+    DisposableEffect(Unit) { onDispose { controller.wallpaperPreview = null } }
+    Text("Интенсивность обоев: ${intensity.toInt()}%")
+    Slider(intensity, {
+        intensity = it
+        controller.wallpaperPreview = it.toInt()
+    }, enabled = wallpaper != "none", valueRange = 10f..100f,
+        onValueChangeFinished = {
+            controller.work {
+                try { controller.update("setting", "name" to "wallpaper_intensity", "value" to intensity.toInt()) }
+                finally { controller.wallpaperPreview = null }
+            }
+        })
+    Text("Цвета обоев подстраиваются под акцентный цвет темы.", color = colors.muted, style = MaterialTheme.typography.bodySmall)
+    HorizontalDivider(color = colors.softBorder)
+    SettingSwitch("Анимации от диалогов", settings.flag("dialog_animations", true)) { controller.settings("dialog_animations", it) }
+    Text("Отключение анимации открытия окон улучшает производительность.", color = colors.muted, style = MaterialTheme.typography.bodySmall)
+    HorizontalDivider(color = colors.softBorder)
+    Choice("Положение панели кнопок", settings.value("action_panel_position", "left"), panelPositions) {
+        controller.settings("action_panel_position", it)
+    }
+    Choice("Положение панели групп", settings.value("group_panel_position", "top"), panelPositions.take(2)) {
+        controller.settings("group_panel_position", it)
+    }
+    HorizontalDivider(color = colors.softBorder)
+    Choice("Пак иконок", if (offerIconUpload) "custom" else pack, iconPacks) {
+        offerIconUpload = it == "custom"
+        if (it != "custom" || state.iconRevision > 0) controller.settings("icon_pack", it)
+    }
+    if (offerIconUpload || pack == "custom") {
+        DiaryAction("Загрузить архив .zip", icon = DiarySymbol.ATTACH_FILE) {
+            controller.work {
+                val file = controller.platform.pickFile("application/zip") ?: return@work
+                controller.update("file", "operation" to "icon_pack", "path" to file.path)
+                offerIconUpload = false
+            }
+        }
+    }
+    Text("Для светлой и тёмной темы используются разные варианты иконок.", color = colors.muted, style = MaterialTheme.typography.bodySmall)
+    HorizontalDivider(color = colors.softBorder)
+    CategoryExpansion("Акцентный цвет", DiarySymbol.PALETTE) {
+        val swatches = state.appearance.obj("accent_colors")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((code, title) in accentColors.filter { it.first != "custom" }) {
+                val fill = parseColor(swatches.value(code), colors.button)
+                val contrast = if (fill.luminance() > .36f) Color(0xff171717) else Color.White
+                SymbolButton(if (preference == code) DiarySymbol.CHECK else DiarySymbol.PALETTE, title,
+                    size = 38.dp, iconSize = 17.dp, fill = fill, tint = contrast, radius = 19.dp) {
+                    controller.settings("button_bg_mode", code)
+                }
+            }
+        }
+        DiaryAction("Свой цвет", icon = DiarySymbol.PALETTE) { picker = true }
+    }
+    HorizontalDivider(color = colors.softBorder)
+    Choice("Шрифт", settings.value("font_family", "default"), listOf("default" to "Системный (по умолчанию)",
+        "PT Sans" to "PT Sans", "PT Serif" to "PT Serif", "Ubuntu" to "Ubuntu", "MonoSpace" to "MonoSpace (regular)")) {
+        controller.settings("font_family", it)
+    }
+    Choice("Размер текста", settings.value("font_size", "medium"),
+        listOf("small" to "Маленький", "medium" to "Средний", "large" to "Большой")) { controller.settings("font_size", it) }
+    Column(Modifier.fillMaxWidth().diaryPanel(10).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Пример текста", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text("Запланировать дела на сегодня.\nАа Бб Вв · Aa Bb Cc · 123", style = MaterialTheme.typography.bodyLarge)
+    }
+    if (picker) DiaryAccentPicker(settings.value("button_custom_color", "#5659F0"), { picker = false }) { color ->
+        controller.perform("settings", "names" to listOf("button_bg_mode", "button_custom_color"), "values" to listOf("custom", color))
+    }
+}
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun Notifications(controller: DiaryController, state: DiaryState) {
+    val config = state.settings
+    val quiet = config.flag("notification_quiet_enabled")
+    var interval by remember(config.value("notification_interval")) { mutableStateOf(config.value("notification_interval", "15")) }
+    var start by remember(config.value("notification_quiet_start")) { mutableStateOf(config.value("notification_quiet_start", "22:00")) }
+    var end by remember(config.value("notification_quiet_end")) { mutableStateOf(config.value("notification_quiet_end", "08:00")) }
+    var error by remember { mutableStateOf("") }
+    SettingSwitch("Включить уведомления", config.flag("notifications_enabled")) {
+        if (it) controller.platform.requestNotificationPermission()
+        controller.settings("notifications_enabled", it)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Интервал:")
+        DiaryField(interval, { interval = it.filter(Char::isDigit).take(3) }, "15", Modifier.width(64.dp), numeric = true)
+        Text("мин.")
+    }
+    SettingSwitch("Уведомлять об очень важных делах", config.flag("notification_important_enabled")) { controller.settings("notification_important_enabled", it) }
+    SettingSwitch("Уведомлять о дедлайнах на завтра", config.flag("notification_deadline_enabled")) { controller.settings("notification_deadline_enabled", it) }
+    SettingSwitch("Режим тишины", quiet) { controller.settings("notification_quiet_enabled", it) }
+    if (quiet) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
+        Text("Не беспокоить с", Modifier.padding(top = 13.dp))
+        DiaryField(start, { start = formatClockInput(it, start) }, "22:00", Modifier.width(77.dp), numeric = true)
+        Text("до", Modifier.padding(top = 13.dp))
+        DiaryField(end, { end = formatClockInput(it, end) }, "08:00", Modifier.width(77.dp), numeric = true)
+    }
+    if (error.isNotEmpty()) Text(error, color = LocalDiaryColors.current.danger)
+    DiaryAction("Сохранить изменения", primary = true, enabled = !controller.busy) {
+        error = when {
+            (interval.toIntOrNull() ?: 0) !in 1..60 -> "Интервал должен быть от 1 до 60 минут."
+            quiet && listOf(start, end).any { value -> runCatching { kotlinx.datetime.LocalTime.parse(value) }.isFailure } ->
+                "Введите время в формате ЧЧ:ММ, например 22:00."
+            else -> ""
+        }
+        if (error.isEmpty()) controller.perform("settings",
+            "names" to if (quiet) listOf("notification_interval", "notification_quiet_start", "notification_quiet_end") else listOf("notification_interval"),
+            "values" to if (quiet) listOf(interval, start, end) else listOf(interval))
+    }
+    if (controller.platform.mobile) {
+        HorizontalDivider()
+        Text("Разрешите приложению работать в фоне, чтобы уведомления приходили вовремя.")
+        DiaryAction("Изменить ограничение батареи", icon = DiarySymbol.BATTERY_SAVER) { controller.platform.openBatterySettings() }
+        DiaryAction("Разрешить уведомления") { controller.platform.requestNotificationPermission() }
+        DiaryAction("Точные напоминания") { controller.platform.requestExactAlarmPermission() }
+    }
+    DiaryAction("Проверить уведомления", icon = DiarySymbol.VOLUME_UP) { controller.platform.testReminder() }
+}
+
+@Composable
+private fun PasswordSettings(controller: DiaryController, state: DiaryState) {
+    val enabled = state.settings.flag("password_enabled")
+    var current by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    if (enabled) DiaryField(current, { current = it }, "Текущий пароль", password = true)
+    DiaryField(password, { password = it }, if (enabled) "Новый пароль" else "Пароль приложения", password = true)
+    DiaryButton(if (enabled) "Изменить пароль" else "Установить пароль", enabled = password.isNotBlank()) {
+        controller.work {
+            controller.update("password", "password" to password, "current" to current)
+            current = ""
+            password = ""
+        }
+    }
+    if (enabled) DiaryButton("Отключить пароль", enabled = current.isNotBlank()) {
+        controller.perform("password", "password" to "", "current" to current)
+    }
+    if (state.account.isNotBlank() && state.accountEncryption != null) {
+        SettingSwitch("Шифрование аккаунта", state.accountEncryption) { enabled ->
+            controller.alert = Confirmation("Шифрование аккаунта", "Применить изменение к облачным данным аккаунта?") {
+                controller.perform("account_encryption", "enabled" to enabled)
+            }
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun AccountSettings(controller: DiaryController, state: DiaryState) {
+    var login by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var accounts by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    suspend fun loadAccounts() {
+        accounts = controller.platform.call("accounts").jsonArray.filterIsInstance<JsonObject>()
+    }
+    LaunchedEffect(state.account) { controller.work { loadAccounts() } }
+    val canLogin = state.cloudConfigured && login.isNotBlank() && password.isNotBlank() && !controller.busy
+    fun authenticate(register: Boolean) = controller.work {
+        controller.update("authenticate", "login" to login, "password" to password, "register" to register)
+        login = ""
+        password = ""
+    }
+    Text("Вход/Регистрация", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    Text("Введите логин:")
+    DiaryField(login, { login = it }, "Логин", Modifier.widthIn(max = 300.dp).fillMaxWidth())
+    Text("Введите пароль:")
+    DiaryField(password, { password = it }, "Пароль", Modifier.widthIn(max = 300.dp).fillMaxWidth(), password = true,
+        submit = { if (canLogin) authenticate(false) })
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        DiaryAction("Войти", primary = true, enabled = canLogin) { authenticate(false) }
+        DiaryAction("Зарегистрироваться", enabled = canLogin) {
+            controller.alert = Confirmation("Регистрация", "Данные аккаунта хранятся в Dropbox. Продолжить?") { authenticate(true) }
+        }
+    }
+    if (!state.cloudConfigured) Text("Для подключения Dropbox используйте приватный файл конфигурации из secret.py.",
+        color = LocalDiaryColors.current.muted, style = MaterialTheme.typography.bodySmall)
+    CategoryExpansion("Авторизованные аккаунты", DiarySymbol.ACCOUNT_CIRCLE) {
+        for (account in accounts) {
+            val name = account.value("login")
+            val index = account.value("id").toIntOrNull() ?: continue
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                DiaryAction("Перейти в $name", Modifier.weight(1f), enabled = state.cloudConfigured && !controller.busy) {
+                    controller.perform("saved_account", "index" to index, "login" to name)
+                }
+                SymbolButton(DiarySymbol.LOGOUT, "Выйти из $name", asset = "logout") {
+                    controller.alert = Confirmation("Убрать сохранённый аккаунт?", name) {
+                        controller.work {
+                            controller.update("saved_account", "index" to index, "login" to name, "forget" to true)
+                            loadAccounts()
+                        }
+                    }
+                }
+            }
+        }
+    }
+    CategoryExpansion("Общие группы", DiarySymbol.LINK) {
+        val shared = state.groups.filter(Group::isShared)
+        if (shared.isEmpty()) Text("Вы пока не подключены к общим группам.")
+        for (group in shared) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            MaterialGlyph(DiarySymbol.LINK, 20.dp)
+            Text(group.sharedName.ifBlank { group.name })
+        }
+        DiaryAction("Подключить общую группу", primary = true, enabled = state.cloudConfigured) { controller.open("group_join") }
+        Text("Подключайте общие группы дел и заметок по названию и паролю.", color = LocalDiaryColors.current.muted)
+    }
+    Text("Управление аккаунтом", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    if (state.account.isBlank()) Text("Войдите для синхронизации между устройствами.")
+    else {
+        Text(state.account)
+        DiaryAction("Выйти из аккаунта", icon = DiarySymbol.LOGOUT) {
+            controller.alert = Confirmation("Выйти из аккаунта?", state.account) { controller.perform("logout") }
+        }
+    }
+    HorizontalDivider()
+    DiaryButton("Сохранить ZIP") { controller.archive(true) }
+    DiaryButton("Восстановить из ZIP") { controller.archive(false) }
+    DiaryAction("Проверить обновления", icon = DiarySymbol.REFRESH) { controller.checkUpdate(true) }
+}
+
+@Composable
+private fun GroupsSettings(controller: DiaryController, state: DiaryState, modifier: Modifier) {
+    val groups = state.visibleGroups()
+    val colors = LocalDiaryColors.current
+    val position = state.settings.value("action_panel_position", if (controller.platform.mobile) "bottom" else "left")
+    val toolbar: @Composable (Boolean) -> Unit = { vertical ->
+        val actions: @Composable () -> Unit = {
+            SymbolButton(DiarySymbol.ARROW_BACK, "Назад к делам", size = 48.dp, click = controller::back)
+            SymbolButton(DiarySymbol.ADD, "Новая группа", asset = "plusS", size = 48.dp, iconSize = 30.dp) { controller.open("group_new") }
+            SymbolButton(DiarySymbol.UNDO, "Отменить последнее действие", size = 48.dp, enabled = state.canUndo) { controller.perform("undo") }
+        }
+        if (vertical) Column(Modifier.width(68.dp).fillMaxHeight().diaryPanel(26, toolbar = true).padding(5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) { actions() }
+        else Row(Modifier.fillMaxWidth().diaryPanel(26, toolbar = true).padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+    }
+    Column(modifier.fillMaxWidth().diaryPanel(16).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (position == "top") toolbar(false)
+        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            if (position == "left") toolbar(true)
+            LazyColumn(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(groups, key = Group::id) { group ->
+                    val tasks = remember(state.tasks, group.id) { state.tasks.filter { it.group == group.id } }
+                    val detail = if (group.type == "notes") "Заметок: ${state.notes[group.id].orEmpty().size}"
+                        else if (tasks.isEmpty()) "Пока нет дел" else "Выполнено ${tasks.count(Entry::status)} из ${tasks.size}"
+                    val drag = Modifier.pointerInput(groups) {
+                        var dy = 0f
+                        detectDragGesturesAfterLongPress(onDragStart = { dy = 0f }, onDragEnd = {
+                            val ids = reordered(groups.map(Group::id), group.id, dragSteps(dy, 74.dp.toPx(), 24.dp.toPx()))
+                            if (ids != null) controller.perform("reorder", "section" to "groups", "group" to null, "ids" to ids)
+                        }) { change, amount -> change.consume(); dy += amount.y }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.weight(1f).then(drag).diaryPanel(12)
+                            .clickable(enabled = !group.isShared) { controller.open("group:${group.id}") }.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            MaterialGlyph(if (group.type == "notes") DiarySymbol.NOTES else DiarySymbol.FOLDER_OPEN, 22.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(group.name, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                                if (group.showCompletionCounter) Text(detail, color = colors.muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (group.isShared) MaterialGlyph(DiarySymbol.LINK, 20.dp)
+                        }
+                        var menu by remember { mutableStateOf(false) }
+                        Box {
+                            SymbolButton(DiarySymbol.MORE_VERT, "Действия с группой") { menu = true }
+                            GroupActionsMenu(controller, group, menu) { menu = false }
+                        }
+                    }
+                }
+            }
+            if (position == "right") toolbar(true)
+        }
+        if (position == "bottom") toolbar(false)
+    }
+}
+
+@Composable
+internal fun GroupActionsMenu(controller: DiaryController, group: Group, open: Boolean, dismiss: () -> Unit) {
+    DropdownMenu(open, dismiss, containerColor = LocalDiaryColors.current.surface) {
+        if (!group.isShared) MenuAction("Редактировать", DiarySymbol.EDIT) {
+            dismiss(); controller.open("group:${group.id}")
+        }
+        if (group.id != "default") MenuAction(if (group.isShared) "Отключить" else "Удалить", DiarySymbol.DELETE) {
+            dismiss()
+            controller.alert = Confirmation(if (group.isShared) "Отключить группу?" else "Удалить группу?", group.name) {
+                controller.perform("group_delete", "id" to group.id)
+            }
+        }
+        if (!group.isShared) MenuAction("Сделать группу общей", DiarySymbol.LINK) {
+            dismiss(); controller.open("share:${group.id}")
+        }
+    }
+}
+
+@Composable
+private fun GroupForm(controller: DiaryController, join: Boolean) {
+    var name by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf("tasks") }
+    var password by remember { mutableStateOf("") }
+    Text(if (join) "Название общей группы" else "Введите название группы")
+    DiaryField(name, { name = it }, "Название группы")
+    if (!join) Text("${name.length}/100 символов", style = MaterialTheme.typography.bodySmall, color = LocalDiaryColors.current.muted)
+    if (join) DiaryField(password, { password = it }, "Пароль группы", password = true)
+    else Choice("Тип", type, listOf("tasks" to "Дела", "notes" to "Заметки")) { type = it }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        DiaryAction(if (join) "Подключить" else "Создать группу", primary = true,
+            enabled = name.isNotBlank() && name.length <= 100 && (!join || password.isNotBlank())) {
+            controller.work {
+                if (join) controller.update("group_join", "name" to name, "password" to password)
+                else controller.update("group_create", "name" to name, "type" to type)
+                controller.back()
+            }
+        }
+        DiaryAction("Отмена", onClick = controller::back)
+    }
+}
+
+@Composable
+private fun GroupSettings(controller: DiaryController, group: Group) {
+    var name by remember(group.name) { mutableStateOf(group.name) }
+    Text("Введите новое название группы", style = MaterialTheme.typography.bodyLarge)
+    DiaryField(name, { name = it }, "Название")
+    Text("${name.length}/100 символов", style = MaterialTheme.typography.bodySmall, color = LocalDiaryColors.current.muted)
+    DiaryAction("Сохранить", primary = true, enabled = name.isNotBlank() && name.length <= 100 && name != group.name && !group.isShared) {
+        controller.work {
+            controller.update("group_rename", "id" to group.id, "name" to name)
+            controller.back()
+        }
+    }
+}
+
+@Composable
+private fun ShareGroupSetting(controller: DiaryController, group: Group) {
+    var password by remember { mutableStateOf("") }
+    val data = if (group.type == "notes") "заметки и их вложения" else "только обычные дела"
+    Text("Общими станут $data. Для подключения нужны название группы и пароль.")
+    Text("После создания общей группы её название изменить не получится.")
+    DiaryAction(group.name, icon = DiarySymbol.CONTENT_COPY) { controller.work { controller.platform.copyText(group.name) } }
+    DiaryField(password, { password = it }, "Пароль общей группы", password = true)
+    DiaryAction("Сделать общей", primary = true, enabled = password.isNotBlank() && !controller.busy) {
+        controller.work {
+            controller.update("group_share", "id" to group.id, "password" to password)
+            controller.back()
+        }
+    }
+}
+
+@Composable
+private fun Achievements(controller: DiaryController, state: DiaryState) {
+    val progress = state.achievements
+    val colors = LocalDiaryColors.current
+    val accent = if (colors.dark) Color(0xffffab66) else Color(0xffad4500)
+    val streak = progress.value("current_streak", "0")
+    val awards = (progress["awards"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+    Column(Modifier.fillMaxWidth().diaryPanel(14).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MaterialGlyph(DiarySymbol.FIRE, 40.dp, accent)
+            Column {
+                Text("Серия дней", fontWeight = FontWeight.SemiBold)
+                Text(streak, fontSize = 34.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Text(when {
+            progress.flag("completed_today") -> "На сегодня готово! Возвращайтесь завтра."
+            streak != "0" -> "Выполните дело сегодня, чтобы продолжить серию."
+            else -> "Выполните первое дело сегодня и начните серию."
+        }, fontWeight = if (progress.flag("completed_today")) FontWeight.SemiBold else FontWeight.Normal)
+        Text("Рекорд: ${progress.value("best_streak", "0")} дн. · Дел сегодня: ${progress.value("today_count", "0")}",
+            color = colors.muted, style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            (progress["week"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().forEach { item ->
+                val date = runCatching { LocalDate.parse(item.value("date")) }.getOrNull() ?: return@forEach
+                val shape = RoundedCornerShape(10.dp)
+                val day = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")[date.dayOfWeek.isoDayNumber - 1]
+                Column(Modifier.weight(1f).then(if (item.flag("today")) Modifier.border(1.dp, accent, shape) else Modifier)
+                    .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(day, fontSize = 11.sp, color = colors.muted)
+                    val done = item.flag("completed")
+                    MaterialGlyph(if (done) DiarySymbol.CHECK_CIRCLE else DiarySymbol.RADIO_BUTTON_UNCHECKED, 22.dp,
+                        if (done) accent else colors.muted)
+                    Text(date.day.toString(), fontSize = 11.sp, fontWeight = if (item.flag("today")) FontWeight.Bold else FontWeight.Normal)
+                }
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        AchievementStat(DiarySymbol.STARS, progress.value("points", "0"), "Баллы", accent, Modifier.weight(1f))
+        AchievementStat(DiarySymbol.TASK_ALT, progress.value("completed_tasks", "0"), "Выполнено дел", accent, Modifier.weight(1f))
+    }
+    Text("Каждое выполненное дело — +10 баллов. Для серии выполните хотя бы одно дело за день.", color = colors.muted)
+    Text("Награды · ${progress.value("unlocked_count", "0")} из ${awards.size}", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    for ((kind, title) in listOf("tasks" to "За выполненные дела", "streak" to "За дни подряд", "cards" to "За карточки подряд в игре при загрузке")) {
+        Text(title, fontWeight = FontWeight.SemiBold)
+        if (kind == "cards") Text("Лучшая серия: ${progress.value("best_card_streak", "0")}", color = colors.muted)
+        awards.filter { it.value("kind") == kind }.forEach { award ->
+            val earned = award.flag("unlocked")
+            Row(Modifier.fillMaxWidth().diaryPanel(14).padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                MaterialGlyph(if (earned) DiarySymbol.EMOJI_EVENTS else DiarySymbol.LOCK_OUTLINE, 28.dp,
+                    if (earned) accent else colors.muted)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(award.value("title"), fontWeight = FontWeight.SemiBold)
+                    Text(award.value("description"), color = colors.muted, style = MaterialTheme.typography.bodySmall)
+                    val maximum = (award.value("target").toFloatOrNull() ?: 1f).coerceAtLeast(1f)
+                    val current = (award.value("value").toFloatOrNull() ?: 0f) / maximum
+                    LinearProgressIndicator({ current.coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(5.dp),
+                        color = accent, trackColor = colors.softBorder)
+                    Text(if (earned) "Получено" else award.value("progress_label"), style = MaterialTheme.typography.bodySmall,
+                        color = if (earned) colors.text else colors.muted)
+                }
+            }
+        }
+    }
+    Text("День засчитывается по вашему местному времени. Пропуск дня обнуляет текущую серию, а рекорд сохраняется. Снятие галочки отменяет начисление за это дело.",
+        color = colors.muted, style = MaterialTheme.typography.bodySmall)
+    DiaryAction("Сбросить достижения", icon = DiarySymbol.RESTART_ALT) {
+        controller.alert = Confirmation("Сбросить достижения?",
+            "Баллы, награды, серия дней и рекорды будут обнулены. Дела и отметки выполнения сохранятся. Сброс нельзя отменить.") {
+            controller.perform("achievement_reset")
+        }
+    }
+}
+
+@Composable
+private fun AchievementStat(icon: DiarySymbol, value: String, label: String, accent: Color, modifier: Modifier) {
+    Column(modifier.diaryPanel(14).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        MaterialGlyph(icon, 24.dp, accent)
+        Text(value, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = LocalDiaryColors.current.muted, style = MaterialTheme.typography.bodySmall)
+    }
+}

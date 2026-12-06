@@ -281,9 +281,9 @@ class WallpaperTests(unittest.TestCase):
             front.page.push_route = AsyncMock()
             front._update_control = Mock()
             front.show_groups()
-            with patch.object(front, "render_daily_repeat_tasks") as render:
+            with patch.object(front, "_render_tasks_async", new=AsyncMock(return_value=True)) as render:
                 await front.refresh_tasks_silent()
-                render.assert_called_once()
+                render.assert_awaited_once()
             front.open_group_management()
             front.open_page(ft.Text("Редактирование"), ft.Column(), route="edit")
             with patch.object(front, "_refresh_group_management") as refresh:

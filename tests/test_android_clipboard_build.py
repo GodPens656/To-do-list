@@ -1,5 +1,8 @@
 """Android packaging regression for Pasteboard's missing provider metadata."""
 
+from contextlib import redirect_stderr
+import io
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -168,6 +171,42 @@ class AndroidClipboardBuildTests(unittest.TestCase):
         self.assertEqual(len(receivers), 2)
         self.assertTrue(all(item.get(A + "exported") == "false" for item in receivers))
         self.assertIn("isCoreLibraryDesugaringEnabled = true", gradle.read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(os.name == "nt", "Windows file locking")
+    def test_locked_dex_does_not_replace_successful_build_exit_code(self):
+        stderr = io.StringIO()
+        test = self
+        dex = None
+
+        class FletBuildStub:
+            def __init__(self, parser):
+                parser.add_argument("target")
+                parser.set_defaults(
+                    python_app_path=str(Path(__file__).resolve().parents[1]),
+                    show_platform_matrix=False, output_dir=None, build_version=None,
+                    android_signing_key_store=None, module_name=None,
+                )
+
+            def handle(self, options):
+                nonlocal dex
+                dex = Path(options.python_app_path) / "classes1000.dex"
+                locked = dex.open("wb")
+                test.addCleanup(locked.close)
+                raise SystemExit(0)
+
+        build = ModuleType("flet_cli.commands.build")
+        build.Command = FletBuildStub
+        with (patch.dict(sys.modules, {build.__name__: build}),
+              patch("build_android.tempfile.gettempdir", return_value=str(self.project)),
+              patch("build_android.stage_android_project"),
+              patch("build_android.time.sleep") as retry, redirect_stderr(stderr),
+              self.assertRaises(SystemExit) as result):
+            main([])
+
+        self.assertEqual(result.exception.code, 0)
+        retry.assert_called_once()
+        self.assertTrue(dex.is_file())
+        self.assertIn(str(dex.parent), stderr.getvalue())
 
 
 if __name__ == "__main__":

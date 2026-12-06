@@ -512,19 +512,22 @@ class LoadingNavigationTests(unittest.IsolatedAsyncioTestCase):
         front.update_tasks(callback)
         game = front._loading_widget
         await self.mount(game)
-        job = asyncio.create_task(self.update_job())
-        try:
-            while not any(c.key == "0" for c in front.tasks_cont.content.controls) and not job.done():
-                await asyncio.sleep(0)
-            self.assertFalse(job.done())
-            front.current_group_id = other
-            front.show_groups()
-            await job
-            cards = [c for c in front.tasks_cont.content.controls if isinstance(c.data, str)]
-            self.assertEqual([c.key for c in cards], [other_task])
-            callback.assert_not_called()
-        finally:
-            await job
+        old_controls = front.tasks_cont.content.controls
+        with patch.object(front, "_create_main_task_row", wraps=front._create_main_task_row) as build:
+            job = asyncio.create_task(self.update_job())
+            try:
+                while not build.called and not job.done():
+                    await asyncio.sleep(0)
+                self.assertFalse(job.done())
+                self.assertIs(front.tasks_cont.content.controls, old_controls)
+                front.current_group_id = other
+                front.show_groups()
+                await job
+                cards = [c for c in front.tasks_cont.content.controls if isinstance(c.data, str)]
+                self.assertEqual([c.key for c in cards], [other_task])
+                callback.assert_not_called()
+            finally:
+                await job
 
     async def test_fast_update_and_callback_paths_always_dispose_game(self):
         for callback in (None, self.front.show_groups, lambda: None):

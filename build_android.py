@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 
 
@@ -215,10 +216,24 @@ def main(argv=None):
     temp_root = Path(tempfile.gettempdir()).resolve()
     if os.name == "nt" and not str(temp_root).isascii():
         parser.error("Сборке Flutter нужен временный каталог с ASCII-путём. Укажите такой путь в TEMP.")
-    with tempfile.TemporaryDirectory(prefix="todo-android-", dir=temp_root) as working:
-        stage_android_project(Path(working), parsed.module_name)
-        parsed.python_app_path = working
+    windows = os.name == "nt"
+    temporary = tempfile.TemporaryDirectory(
+        prefix="todo-android-", dir=temp_root, ignore_cleanup_errors=windows,
+    )
+    working = Path(temporary.name)
+    try:
+        stage_android_project(working, parsed.module_name)
+        parsed.python_app_path = str(working)
         command.handle(parsed)
+    finally:
+        temporary.cleanup()
+        if windows and working.exists():
+            # Windows can keep generated files open briefly after Gradle exits.
+            time.sleep(1)
+            temporary.cleanup()
+            if working.exists():
+                print(f"Не удалось полностью удалить временный каталог сборки {working}",
+                      file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -151,6 +151,31 @@ class DailyScheduleUiTests(unittest.TestCase):
                 checkbox.on_change(None)
                 self.assertTrue(front.back.get_task(card.data.task_id)["status"])
 
+    def test_deadline_labels_match_the_main_task_colors(self):
+        front = make_front()
+        with patch("Frontend.daily_schedule.local_now", return_value=NOW), \
+             patch("Frontend.miscs.local_today", return_value=TODAY):
+            expected_labels = {}
+            for days in (-1, 0, 1, 2, 3, 4):
+                deadline = TODAY + timedelta(days=days)
+                task_id = front.back.saveB(
+                    f"Дело {days}", created_date=TODAY.strftime("%d-%m-%Y"),
+                    deadline=deadline.strftime("%d-%m-%Y"), info_type="deadline",
+                )
+                expected_labels[task_id] = (f"До {deadline:%d-%m-%Y}", f"До {deadline:%d.%m.%Y}")
+            front.render_daily_repeat_tasks()
+            main_cards = {card.key: card for card in front.tasks_cont.content.controls if card.key}
+            schedule_cards = {card.data.task_id: card for card in agenda_cards(DailyTaskSchedule(front))}
+            self.assertEqual(schedule_cards.keys(), expected_labels.keys())
+            for task_id, (main_label, schedule_label) in expected_labels.items():
+                main_color = next(text.color for text in walk_controls(main_cards[task_id])
+                                  if isinstance(text, ft.Text) and text.value == main_label)
+                labels = [text for text in walk_controls(schedule_cards[task_id]) if isinstance(text, ft.Text)]
+                schedule_colors = [text.color for text in labels if text.value == main_label]
+                schedule_colors.extend(span.style.color for text in labels for span in (text.spans or [])
+                                       if span.text == schedule_label)
+                self.assertEqual(schedule_colors, [main_color])
+
     def test_manual_and_repeated_deadlines_share_the_same_day_and_order(self):
         front = make_front()
         manual = front.back.saveB("Аванс", created_date="29-10-2026",

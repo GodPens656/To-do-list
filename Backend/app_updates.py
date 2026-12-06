@@ -46,7 +46,7 @@ def _architecture(value):
     return None
 
 
-def _select_asset(assets, target, machine):
+def _select_asset(assets, target, machine, *, compose=False):
     extensions = {"android": (".apk",), "windows": (".exe", ".msi", ".zip")}[target]
     architecture = _architecture(machine)
     candidates = []
@@ -59,6 +59,9 @@ def _select_asset(assets, target, machine):
         if asset.get("state", "uploaded") != "uploaded":
             continue
         lower = name.lower()
+        is_compose = bool(re.search(r"(?:^|[_.-])(?:compose|kotlin)(?:[_.-]|$)", lower))
+        if is_compose != compose or (compose and "debug" in lower):
+            continue
         extension = next((ext for ext in extensions if lower.endswith(ext)), None)
         if extension is None:
             continue
@@ -85,7 +88,7 @@ def _select_asset(assets, target, machine):
     return min(candidates)[1:] if candidates else None
 
 
-def check_for_update(current_version, target, *, machine=None):
+def check_for_update(current_version, target, *, machine=None, compose=False):
     """Возвращает обновление для платформы или None при отсутствии/сбое сети."""
     target = getattr(target, "value", target)
     current = _version_key(current_version)
@@ -114,7 +117,7 @@ def check_for_update(current_version, target, *, machine=None):
     assets = release.get("assets")
     if latest is None or latest <= current or not isinstance(assets, list):
         return None
-    asset = _select_asset(assets, target, machine if machine is not None else platform.machine())
+    asset = _select_asset(assets, target, machine if machine is not None else platform.machine(), compose=compose)
     if asset is None:
         return None
     tag = version.strip()

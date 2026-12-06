@@ -1,0 +1,284 @@
+package ru.diary.compose
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import diary.app.generated.resources.*
+import kotlinx.serialization.json.JsonObject
+import org.jetbrains.compose.resources.Font
+import org.jetbrains.compose.resources.decodeToImageBitmap
+import org.jetbrains.compose.resources.painterResource
+import kotlin.io.encoding.Base64
+
+internal data class DiaryColors(
+    val dark: Boolean, val background: Color, val surface: Color, val text: Color,
+    val button: Color, val border: Color, val accent: Color, val warning: Color, val glass: String,
+    val outlined: Boolean = false,
+    val mobile: Boolean = false,
+    val success: Color = Color(0xff9bc5a5),
+    val danger: Color = Color(0xfff28b82),
+    val progressTrack: Color = Color(0xff424242),
+    val warningSurface: Color = Color(0xff3a3424),
+    val warningBorder: Color = Color(0xff7a6936),
+    val primary: Color = accent,
+    val categoryIcon: Color = text,
+    val categoryBackground: Color = button,
+    val loading: Color = surface,
+    val dialog: Color = surface,
+) {
+    val muted get() = text.copy(alpha = .68f)
+    val softBorder get() = border.copy(alpha = .38f)
+    val onPrimary get() = if (primary.luminance() > .36f) Color(0xff171717) else Color.White
+    val buttonText get() = if (glass == "liquid_glass") text else if (button.luminance() > .36f) Color(0xff171717) else Color.White
+}
+
+internal val LocalDiaryColors = staticCompositionLocalOf {
+    DiaryColors(true, Color(0xff212121), Color(0xff2f2f2f), Color(0xffececec), Color(0xff3a3a3a),
+        Color(0xff4a4a4a), Color(0xffa6a6a6), Color(0xfff5c451), "none")
+}
+internal val LocalIconPack = staticCompositionLocalOf { "minimalistic" }
+internal val LocalCustomIcons = staticCompositionLocalOf<Map<String, String>> { emptyMap() }
+
+internal fun parseColor(value: String, fallback: Color): Color {
+    val hex = value.removePrefix("#")
+    val numeric = hex.toLongOrNull(16) ?: return fallback
+    return when (hex.length) {
+        6 -> Color((0xff000000L or numeric).toInt())
+        8 -> Color(numeric.toInt())
+        else -> fallback
+    }
+}
+
+@Composable
+internal fun DiaryTheme(state: DiaryState, mobile: Boolean, content: @Composable () -> Unit) {
+    val settings = state.settings
+    val systemDark = isSystemInDarkTheme()
+    val dark = when (settings.value("theme_mode")) {
+        "light" -> false
+        "dark" -> true
+        else -> systemDark
+    }
+    val fallback = LocalDiaryColors.current
+    val palette = state.appearance.obj(if (dark) "dark" else "light")
+    val accent = state.appearance.value("accent")
+    val minimal = settings.value("theme_style", "chatgpt") == "chatgpt"
+    val effect = settings.value("theme_effect", "liquid_glass_half").let {
+        if (mobile && it == "liquid_glass") "liquid_glass_half" else it
+    }
+    val background = parseColor(palette.value("BgColor"), if (dark) fallback.background else Color.White)
+    val text = parseColor(palette.value("TxtColor"), if (dark) fallback.text else Color(0xff0d0d0d))
+    val progress = parseColor(accent, parseColor(palette.value("ProgressColor"), if (dark) fallback.accent else Color(0xff666666)))
+    val primary = if (accent.isEmpty()) progress else {
+        val shade = lerp(progress, if (dark) Color.White else Color.Black, .45f)
+        if (kotlin.math.abs(shade.luminance() - progress.luminance()) < .04f) {
+            lerp(progress, if (dark) Color.Black else Color.White, .25f)
+        } else shade
+    }
+    val colors = DiaryColors(
+        dark,
+        background,
+        parseColor(palette.value("ContBgColor"), if (dark) fallback.surface else Color(0xfff9fafc)),
+        text,
+        parseColor(accent, parseColor(palette.value("BtnColor"), if (dark) fallback.button else Color(0xfff3f4f7))),
+        parseColor(palette.value("BorderColor"), if (dark) fallback.border else Color(0xffd9d9e3)),
+        progress,
+        parseColor(palette.value("WarnTextColor"), if (dark) fallback.warning else Color(0xff8a6116)),
+        effect,
+        settings.flag("border"),
+        mobile = mobile,
+        success = if (minimal) if (dark) Color(0xff9bc5a5) else Color(0xff28734a) else Color(0xff2e9e5b),
+        danger = if (dark) Color(0xfff28b82) else if (minimal) Color(0xffb42318) else Color(0xffd64545),
+        progressTrack = parseColor(palette.value("ProgressBgColor"), if (dark) Color(0xff424242) else Color(0xffe5e5e5)),
+        warningSurface = parseColor(palette.value("WarnBgColor"), if (dark) Color(0xff3a3424) else Color(0xfffff7df)),
+        warningBorder = parseColor(palette.value("WarnBorderColor"), if (dark) Color(0xff7a6936) else Color(0xffe5c66b)),
+        primary = primary,
+        categoryIcon = if (accent.isNotEmpty()) primary else if (minimal || settings.value("theme_style") == "nord") {
+            if (effect == "none") text else if (dark) lerp(text, Color.White, .3f) else lerp(progress, Color.Black, .28f)
+        } else progress,
+        categoryBackground = lerp(if (dark) Color(0xff161616) else Color.White, progress, if (effect == "none") .18f else .12f),
+        loading = parseColor(palette.value("LoadColor"), if (dark) fallback.loading else Color(0xfff7f7f8)),
+        dialog = parseColor(palette.value("DialogOverlayColor"), if (dark) fallback.dialog else Color(0xfff7f7f8)),
+    )
+    val scheme = if (dark) darkColorScheme(primary = colors.accent, onPrimary = colors.background,
+        surface = colors.surface, onSurface = colors.text, background = colors.background, onBackground = colors.text,
+        surfaceVariant = colors.button, onSurfaceVariant = colors.text, outline = colors.border,
+        secondaryContainer = colors.button, onSecondaryContainer = colors.text)
+    else lightColorScheme(primary = colors.accent, onPrimary = colors.background,
+        surface = colors.surface, onSurface = colors.text, background = colors.background, onBackground = colors.text,
+        surfaceVariant = colors.button, onSurfaceVariant = colors.text, outline = colors.border,
+        secondaryContainer = colors.button, onSecondaryContainer = colors.text)
+    val family = when (settings.value("font_family")) {
+        "PT Sans" -> FontFamily(Font(Res.font.PTSans_Regular))
+        "PT Serif" -> FontFamily(Font(Res.font.PTSerif_Regular))
+        "Ubuntu" -> FontFamily(Font(Res.font.Ubuntu_Regular))
+        "MonoSpace" -> FontFamily(Font(Res.font.RobotoMono_Regular))
+        else -> FontFamily.Default
+    }
+    val scale = when (settings.value("font_size")) { "small" -> .85f; "large" -> 1.2f; else -> 1f }
+    val base = Typography()
+    fun androidx.compose.ui.text.TextStyle.adjust() = copy(fontFamily = family, fontSize = (fontSize.value * scale).sp)
+    val typography = base.copy(bodyLarge = base.bodyLarge.adjust(), bodyMedium = base.bodyMedium.adjust(),
+        bodySmall = base.bodySmall.adjust(), labelLarge = base.labelLarge.adjust(),
+        labelMedium = base.labelMedium.adjust(), titleLarge = base.titleLarge.adjust(),
+        titleMedium = base.titleMedium.adjust(), headlineSmall = base.headlineSmall.adjust())
+    CompositionLocalProvider(LocalDiaryColors provides colors,
+        LocalIconPack provides settings.value("icon_pack", "minimalistic")) {
+        MaterialTheme(scheme, typography = typography) {
+            CompositionLocalProvider(LocalContentColor provides colors.text, content = content)
+        }
+    }
+}
+
+@Composable
+internal fun Modifier.diaryPanel(radius: Int = 14, toolbar: Boolean = false, taskCard: Boolean = false): Modifier {
+    val palette = LocalDiaryColors.current
+    val shape = RoundedCornerShape(radius.dp)
+    if (palette.glass == "none") {
+        val panel = this.clip(shape).background(palette.surface)
+        return panel.border(1.dp, palette.softBorder, shape)
+    }
+    val dark = palette.dark
+    val half = palette.glass == "liquid_glass_half"
+    if (palette.mobile && toolbar && half) return mobileGlassToolbar(palette, radius)
+    val brush = when {
+        taskCard && !dark && half -> Brush.linearGradient(
+            0f to Color.White.copy(alpha = .9f), .42f to palette.surface.copy(alpha = .78f),
+            1f to lerp(palette.surface, palette.accent, .1f).copy(alpha = .86f),
+        )
+        palette.mobile -> Brush.linearGradient(listOf(Color.White.copy(alpha = if (dark) .14f else .48f),
+            palette.surface.copy(alpha = .38f)))
+        else -> Brush.linearGradient(
+            0f to Color.White.copy(alpha = if (dark) .18f else .68f), .18f to palette.surface.copy(alpha = .25f),
+            .72f to palette.accent.copy(alpha = .10f), 1f to palette.surface.copy(alpha = if (dark) .14f else .45f),
+        )
+    }
+    val edge = Color.White.copy(alpha = if (dark) .30f else .85f)
+    return this.clip(shape).background(brush).border(1.dp, edge, shape)
+}
+
+private fun Modifier.mobileGlassToolbar(palette: DiaryColors, radius: Int): Modifier {
+    val shape = RoundedCornerShape(radius.dp)
+    val dark = palette.dark
+    val tint = lerp(palette.accent, if (dark) Color(0xff9fbbdf) else Color(0xff6f8db6), .45f)
+    return shadow(3.dp, shape, clip = false).clip(shape).drawWithCache {
+        val crossAxis = if (size.width >= size.height) Offset(0f, size.height) else Offset(size.width, 0f)
+        val glass = Brush.linearGradient(
+            0f to lerp(palette.surface, tint, .12f).copy(alpha = .86f),
+            .46f to palette.surface.copy(alpha = .78f),
+            1f to lerp(palette.surface, tint, .18f).copy(alpha = .86f),
+            start = Offset.Zero, end = crossAxis,
+        )
+        val sheen = Brush.linearGradient(
+            0f to Color.White.copy(alpha = if (dark) .15f else .38f),
+            .40f to Color.Transparent,
+            1f to Color.White.copy(alpha = if (dark) .08f else .20f),
+            start = Offset.Zero, end = crossAxis,
+        )
+        val edge = Brush.linearGradient(
+            0f to Color.White.copy(alpha = if (dark) .35f else .65f),
+            .55f to tint.copy(alpha = if (dark) .28f else .35f),
+            1f to Color.White.copy(alpha = if (dark) .24f else .48f),
+            start = Offset.Zero, end = crossAxis,
+        )
+        val corner = radius.dp.toPx().coerceAtMost(size.minDimension / 2f)
+        val outerStroke = Stroke(1.dp.toPx())
+        val outerInset = outerStroke.width / 2f
+        onDrawBehind {
+            drawRect(glass)
+            drawRect(sheen)
+            if (outerInset < corner) {
+                drawRoundRect(edge, Offset(outerInset, outerInset),
+                    Size(size.width - 2f * outerInset, size.height - 2f * outerInset),
+                    CornerRadius(corner - outerInset), style = outerStroke)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DiaryBackdrop(settings: JsonObject, previewIntensity: Int? = null, content: @Composable () -> Unit) {
+    val palette = LocalDiaryColors.current
+    val mode = settings.value("animated_wallpaper", "waves")
+    val strength = (previewIntensity ?: settings.value("wallpaper_intensity", "60").toIntOrNull() ?: 60).coerceIn(10, 100) / 100f
+    val background = if (palette.glass != "liquid_glass") Brush.linearGradient(listOf(palette.background, palette.background))
+    else Brush.linearGradient(0f to palette.background, .38f to lerp(palette.background, palette.accent, .20f),
+        .72f to lerp(palette.background, palette.surface, .65f), 1f to lerp(palette.background, palette.accent, .09f))
+    Box(Modifier.fillMaxSize().background(background)) {
+        if (mode != "none") DiaryWallpaper(mode, strength, palette.accent, palette.dark)
+        content()
+    }
+}
+
+@Composable
+internal fun DiaryGlyph(name: String, fallback: DiarySymbol, size: androidx.compose.ui.unit.Dp = 22.dp,
+                       tint: Color = LocalDiaryColors.current.text) {
+    val current = LocalIconPack.current
+    val dark = LocalDiaryColors.current.dark
+    val mode = if (dark) "dark" else "light"
+    val vector = when (name) {
+        "plusS" -> Res.drawable.action_add
+        "settings" -> Res.drawable.action_settings
+        "auth" -> Res.drawable.action_account
+        "update" -> Res.drawable.action_refresh
+        else -> null
+    }
+    if (vector != null && (current == "minimalistic" || current == "minimalistic-blue")) {
+        val ink = if (current == "minimalistic-blue") {
+            if (dark) Color(0xff60a5fa) else Color(0xff2563eb)
+        } else {
+            if (dark) Color(0xfff8fafc) else Color(0xff1f2937)
+        }
+        Image(painterResource(vector), null, Modifier.size(size), colorFilter = ColorFilter.tint(ink))
+        return
+    }
+
+    val custom = LocalCustomIcons.current
+    val image by produceState<ImageBitmap?>(null, name, current, mode, custom) {
+        value = null
+        value = runCatching {
+            val data = if (current == "custom") {
+                (custom["$mode/$name"] ?: custom[name])?.let { Base64.decode(it) }
+                    ?: Res.readBytes("files/minimalistic/$mode/$name.png")
+            } else if (current != "flet") Res.readBytes("files/$current/$mode/$name.png") else return@produceState
+            data.decodeToImageBitmap()
+        }.getOrNull()
+    }
+    val bitmap = image
+    if (bitmap == null) {
+        MaterialGlyph(fallback, size, tint)
+    } else {
+        val painter = remember(bitmap) { BitmapPainter(bitmap, filterQuality = FilterQuality.Medium) }
+        Image(painter, null, Modifier.size(size))
+    }
+}

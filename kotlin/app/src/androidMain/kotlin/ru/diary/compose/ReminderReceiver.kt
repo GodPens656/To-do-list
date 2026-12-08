@@ -11,36 +11,53 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlin.time.Clock
 import kotlin.time.Instant
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        AndroidReminders.receive(context, intent.action)
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                AndroidReminders.receive(context.applicationContext, intent.action)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 }
 
 internal object AndroidReminders {
     private const val ACTION = "ru.diary.compose.REMIND"
     private const val CHANNEL = "diary-reminders"
+    private val lock = Mutex()
     private fun store(context: Context) = context.getSharedPreferences(CHANNEL, Context.MODE_PRIVATE)
     private fun pending(context: Context) = PendingIntent.getBroadcast(context, 0,
         Intent(context, ReminderReceiver::class.java).setAction(ACTION), PendingIntent.FLAG_IMMUTABLE)
 
-    private fun load(context: Context) = store(context).getString("plan", null)?.let {
-        runCatching { diaryJson.decodeFromString<ReminderPlan>(it) }.getOrNull()
+    private suspend fun load(context: Context) = store(context).getString("plan", null)?.let {
+        withContext(Dispatchers.Default) { runCatching { diaryJson.decodeFromString<ReminderPlan>(it) }.getOrNull() }
     }
 
-    fun apply(context: Context, plan: ReminderPlan) {
-        val old = load(context)
-        val now = Clock.System.now()
-        val zone = TimeZone.currentSystemDefault()
-        val previousTime = store(context).getLong("next", 0).takeIf { it > now.toEpochMilliseconds() }
-        store(context).edit().putString("plan", diaryJson.encodeToString(plan)).commit()
-        val target = if (plan.sameSchedule(old) && previousTime != null) Instant.fromEpochMilliseconds(previousTime)
-        else plan.next(now, zone)
-        schedule(context, target)
+    suspend fun apply(context: Context, plan: ReminderPlan) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val old = load(context)
+            val encoded = withContext(Dispatchers.Default) { diaryJson.encodeToString(plan) }
+            val now = Clock.System.now()
+            val zone = TimeZone.currentSystemDefault()
+            val previousTime = store(context).getLong("next", 0).takeIf { it > now.toEpochMilliseconds() }
+            store(context).edit().putString("plan", encoded).commit()
+            val target = if (plan.sameSchedule(old) && previousTime != null) Instant.fromEpochMilliseconds(previousTime)
+            else plan.next(now, zone)
+            schedule(context, target)
+        }
     }
 
     private fun schedule(context: Context, target: Instant?) {
@@ -61,8 +78,8 @@ internal object AndroidReminders {
         alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, milliseconds, pending)
     }
 
-    fun receive(context: Context, action: String?) {
-        val plan = load(context) ?: return
+    suspend fun receive(context: Context, action: String?) = lock.withLock {
+        val plan = load(context) ?: return@withLock
         val now = Clock.System.now()
         val zone = TimeZone.currentSystemDefault()
         if (action == ACTION && plan.allowed(now, zone) == now) notify(context, plan.messages(now, zone))

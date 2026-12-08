@@ -19,11 +19,13 @@ $env:JAVA_HOME = 'C:\путь\к\jdk-17'
 py -3.13 -m venv .venv-kotlin
 $diaryPython = (Resolve-Path .\.venv-kotlin\Scripts\python.exe).Path
 & $diaryPython -m pip install -r .\kotlin\requirements-desktop.txt
-.\kotlin\gradlew.bat -p .\kotlin :app:runFromSource "-PdiaryPython=$diaryPython"
+.\kotlin\gradlew.bat -p .\kotlin :app:runFromSource
 ```
 
-Для следующих запусков в том же PowerShell достаточно последней команды.
-В новом PowerShell сначала снова задайте `JAVA_HOME` и `$diaryPython`.
+Для следующих запусков достаточно последней команды, если `JAVA_HOME` уже задан.
+Запуск автоматически выбирает `.venv-kotlin\Scripts\python.exe`, если файл
+существует, иначе используется `python` из `PATH`. Другой интерпретатор можно
+указать через `-PdiaryPython`, передав полный путь к `python.exe`.
 Чтобы завершить запуск, закройте окно приложения или нажмите Ctrl+C в PowerShell.
 При запуске из исходников используются существующие папки `saves` и `settings`
 в корне проекта. Для прежних зашифрованных данных нужен прежний `secret.py`
@@ -34,7 +36,7 @@ $diaryPython = (Resolve-Path .\.venv-kotlin\Scripts\python.exe).Path
 
 ```powershell
 $env:DIARY_DATA_DIR = "$env:TEMP\Diary-kotlin-test"
-.\kotlin\gradlew.bat -p .\kotlin :app:runFromSource "-PdiaryPython=$diaryPython"
+.\kotlin\gradlew.bat -p .\kotlin :app:runFromSource
 Remove-Item Env:DIARY_DATA_DIR
 ```
 
@@ -53,6 +55,14 @@ $env:INNO_SETUP_COMPILER = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 появится в `kotlin/app/build/compose/binaries/main/exe/Diary-Compose-<версия>-x64-Setup.exe`.
 Он устанавливает приложение, среду Java и Python-бэкенд для текущего пользователя.
 Мастер и окно удаления следуют системной светлой или тёмной теме.
+
+Установщик по умолчанию включает `secret.py` из корня проекта, если файл
+существует. При первом запуске с чистым профилем Дневник использует его для
+входа в Dropbox. При обновлении локального профиля Windows Дневник копирует
+дела, заметки и настройки в `%LOCALAPPDATA%\Diary\dropbox-profile` и открывает
+его после переноса. Исходные данные и локальный ключ сохраняются в прежней
+папке. Такой установщик содержит ключ шифрования и токены Dropbox.
+Для распространения соберите EXE с параметром `-PdiaryIncludeSecret=false`.
 
 Для обновления увеличьте `APP_VERSION` в `Backend/version.py`, соберите и
 запустите новый EXE поверх установленной версии. Мастер использует прежнюю
@@ -125,8 +135,8 @@ Gradle, выберите конфигурацию `app` и устройство,
 клиент Windows подойдёт тот же архив.
 
 При запуске Windows из исходников бэкенд читает `secret.py` из корня проекта.
-Для установленного клиента создайте приватный файл из этого же `secret.py`.
-Команда сохраняет его отдельно от APK и установщика.
+Для сборки без `secret.py` можно создать приватный `diary-config.json` из
+этого же файла отдельно от дистрибутива.
 
 ```powershell
 py -3.13 .\kotlin\prepare_dropbox_config.py

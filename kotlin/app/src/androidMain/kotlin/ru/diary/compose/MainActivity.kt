@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        override fun applyReminders(plan: ReminderPlan) = AndroidReminders.apply(this@MainActivity, plan)
+        override suspend fun applyReminders(plan: ReminderPlan) = AndroidReminders.apply(this@MainActivity, plan)
 
         override fun testReminder() {
             requestNotificationPermission()
@@ -166,8 +166,8 @@ class MainActivity : ComponentActivity() {
             dataRoot.mkdirs()
             if (file != null) {
                 require(File(file.path).length() in 1..16_384) { "Некорректный файл конфигурации Dropbox." }
-                val config = diaryJson.parseToJsonElement(File(file.path).readText().trimStart('\uFEFF'))
-                validateDropboxConfig(config)
+                val content = File(file.path).readText()
+                withContext(Dispatchers.Default) { validateDropboxConfig(diaryJson.parseToJsonElement(content.trimStart('\uFEFF'))) }
                 File(file.path).copyTo(dropboxConfig, overwrite = true)
             }
             setupMarker.createNewFile()

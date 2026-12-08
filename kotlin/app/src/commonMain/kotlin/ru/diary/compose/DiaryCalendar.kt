@@ -10,10 +10,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -197,7 +195,7 @@ internal fun CalendarPage(controller: DiaryController, state: DiaryState, startM
     }
 
     popupDay?.let { date ->
-        AlertDialog(onDismissRequest = { popupDay = null }, title = { Text(displayDate(date)) },
+        DiaryDialog(onDismissRequest = { popupDay = null }, title = { Text(displayDate(date)) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(byDate[date.toString()].orEmpty()) { CalendarEntry(controller, state, it) { popupDay = null } }
@@ -214,7 +212,7 @@ internal fun CalendarPage(controller: DiaryController, state: DiaryState, startM
     details?.let { event ->
         val groupName = groups.find { it.id == event.value("group") }?.name.orEmpty()
         val close = { details = null }
-        AlertDialog(onDismissRequest = close, title = { Text("Дело в расписании") },
+        DiaryDialog(onDismissRequest = close, title = { Text("Дело в расписании") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     LinkedText(event.value("name"))
@@ -222,7 +220,7 @@ internal fun CalendarPage(controller: DiaryController, state: DiaryState, startM
                     if (groupName.isNotBlank()) Text("Группа: $groupName")
                     if (event.flag("completed")) Text("Выполнено")
                 }
-            }, confirmButton = { TextButton(onClick = close) { Text("Закрыть") } })
+            }, confirmButton = { DiaryAction("Закрыть", onClick = close) })
     }
 }
 

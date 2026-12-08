@@ -1,7 +1,12 @@
 package ru.diary.compose
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -12,20 +17,32 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.jsonObject
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertFalse
@@ -35,6 +52,168 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class DiaryScreenTest {
+    @Test
+    fun desktopMouseDragSlidesBetweenGroupsBeforeRelease() = runBlocking {
+        val groups = listOf(Group("first", "Первая"), Group("second", "Вторая"))
+        var selection by mutableStateOf(groups.first().id)
+        val scene = ImageComposeScene(320, 140, coroutineContext = Dispatchers.Unconfined) {
+            HomeGroupPager(groups, selection, { selection = it }) { group ->
+                Box(Modifier.fillMaxSize().background(if (group.id == "first") Color.Red else Color.Blue))
+            }
+        }
+        try {
+            scene.render(0).close()
+            scene.mouse(PointerEventType.Press, 265f, 65f)
+            scene.mouse(PointerEventType.Move, 110f, 65f)
+            val dragged = scene.render(50_000_000L).use { image ->
+                image.encodeToData()!!.use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+            }
+            assertEquals("first", selection)
+            assertEquals(Color.Red.toArgb(), dragged.getRGB(25, 65))
+            assertEquals(Color.Blue.toArgb(), dragged.getRGB(270, 65))
+            scene.mouse(PointerEventType.Release, 110f, 65f)
+            assertEquals("second", selection)
+            for (frame in 2L..10L) scene.render(frame * 50_000_000L).close()
+            scene.mouse(PointerEventType.Press, 45f, 65f)
+            scene.mouse(PointerEventType.Move, 200f, 65f)
+            scene.mouse(PointerEventType.Release, 200f, 65f)
+            assertEquals("first", selection)
+            for (frame in 11L..18L) scene.render(frame * 50_000_000L).close()
+            scene.sendPointerEvent(PointerEventType.Scroll, Offset(160f, 65f), scrollDelta = Offset(2f, .4f), type = PointerType.Mouse)
+            withTimeout(1_000) {
+                while (selection != "second") delay(20)
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun selectedGroupLensTravelsBetweenTabsWhenClicked() {
+        val group = Group("work", "Работа и планы")
+        val later = Group("later", "Позже")
+        val state = DiaryState(groups = listOf(group, later),
+            tasks = List(12) { index -> Entry("$index", name = "Дело $index", group = later.id) },
+            settings = jsonObject("theme_mode" to "light", "theme_effect" to "none"),
+            appearance = jsonObject("accent" to "#007050"))
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(PreviewPlatform(false), scope)
+        val scene = ImageComposeScene(620, 420, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(state, false) { DiaryBackdrop(state.settings) { HomePage(controller, state) } }
+        }
+        try {
+            fun lensLeft(millis: Long): Int = scene.render(millis * 1_000_000L).use { image ->
+                val pixels = image.encodeToData()!!.use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+                (55..380).first { x ->
+                    val pixel = java.awt.Color(pixels.getRGB(x, 22))
+                    pixel.green > pixel.red + 50 && pixel.green > pixel.blue + 20
+                }
+            }
+            for (frame in 0L..4L) scene.render(frame * 50_000_000L).close()
+            val initial = lensLeft(250)
+            scene.mouse(PointerEventType.Press, initial + 120f, 32f)
+            scene.mouse(PointerEventType.Release, initial + 120f, 32f)
+            assertEquals(group.id, controller.activeGroup)
+            val positions = (275L..650L step 25L).map(::lensLeft)
+            assertTrue(positions.any { it in (initial + 1) until positions.last() }, "Lens positions: $initial, $positions")
+
+            fun swipeHeader(from: Float, to: Float) {
+                scene.mouse(PointerEventType.Press, from, 90f)
+                scene.mouse(PointerEventType.Move, to, 91f)
+                scene.mouse(PointerEventType.Release, to, 91f)
+            }
+            swipeHeader(215f, 251f)
+            assertEquals(ALL_TASKS, controller.activeGroup)
+            for (frame in 27L..40L) scene.render(frame * 25_000_000L).close()
+            assertEquals(initial, lensLeft(1_025))
+
+            swipeHeader(251f, 215f)
+            assertEquals(group.id, controller.activeGroup)
+            for (frame in 42L..53L) scene.render(frame * 25_000_000L).close()
+            swipeHeader(251f, 215f)
+            assertEquals(later.id, controller.activeGroup)
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun draggingTaskFollowsMouseAndSavesOneReorderOnRelease() = runBlocking {
+        val group = Group("work", "Работа", splitByDates = false)
+        val tasks = List(3) { Entry("${it + 1}", name = "Дело ${it + 1}", group = group.id) }
+        val state = DiaryState(groups = listOf(group), tasks = tasks,
+            settings = jsonObject("theme_mode" to "light", "theme_effect" to "none"))
+        val requests = Channel<String>(Channel.UNLIMITED)
+        val controllerScope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(PreviewPlatform(false) { request ->
+            requests.send(request)
+            """{"data":{}}"""
+        }, controllerScope)
+        val scene = ImageComposeScene(300, 240, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(state, false) {
+                Box(Modifier.fillMaxSize().background(LocalDiaryColors.current.background)) {
+                    val filter = TaskFilter("disabled", "disabled")
+                    HomeEntryList(controller, group, mapOf(group.id to group), rememberHomeEntries(state, group, filter, ""),
+                        searched = false, active = true, padding = PaddingValues(12.dp)) {}
+                }
+            }
+        }
+        try {
+            fun topCardPixel(timeNanos: Long): Int = scene.render(timeNanos).use { image ->
+                image.encodeToData()!!.use { ImageIO.read(ByteArrayInputStream(it.bytes)).getRGB(54, 12) }
+            }
+            scene.render(0).close()
+            val before = topCardPixel(30_000_000L)
+            scene.mouse(PointerEventType.Press, 120f, 32f)
+            delay(650)
+            scene.mouse(PointerEventType.Move, 120f, 111f)
+            scene.render(50_000_000L).close()
+            assertTrue(before != topCardPixel(70_000_000L), "The card should leave its original position during the drag.")
+            assertTrue(requests.tryReceive().isFailure)
+            scene.mouse(PointerEventType.Release, 120f, 111f)
+            val request = diaryJson.parseToJsonElement(withTimeout(5_000) { requests.receive() }).jsonObject
+            assertEquals("reorder", request.value("action"))
+            assertEquals(jsonObject("ids" to listOf("2", "1", "3"))["ids"], request["args"]?.jsonObject?.get("ids"))
+            assertTrue(requests.tryReceive().isFailure)
+        } finally {
+            scene.close()
+            controllerScope.cancel()
+        }
+    }
+
+    private fun ImageComposeScene.mouse(event: PointerEventType, x: Float, y: Float) {
+        sendPointerEvent(event, Offset(x, y), type = PointerType.Mouse,
+            buttons = PointerButtons(isPrimaryPressed = event != PointerEventType.Release),
+            button = if (event == PointerEventType.Move) null else PointerButton.Primary)
+    }
+
+    @Test
+    fun bundledSecretInitializesOnlyFreshDesktopProfiles() {
+        val directory = Files.createTempDirectory("diary-test-secret-").toFile()
+        val bundled = directory.resolve("bundled.py")
+        val profile = directory.resolve("profile")
+        val installed = profile.resolve("secret.py")
+        val localKey = profile.resolve(".diary-key")
+        try {
+            bundled.writeText("ENCRYPTION_KEYWORD = 'test key'\n")
+            installBundledDesktopSecret(bundled, profile)
+            assertEquals(bundled.readText(), installed.readText())
+
+            installed.writeText("ENCRYPTION_KEYWORD = 'profile key'\n")
+            installBundledDesktopSecret(bundled, profile)
+            assertEquals("ENCRYPTION_KEYWORD = 'profile key'\n", installed.readText())
+
+            Files.delete(installed.toPath())
+            localKey.writeText("existing local key")
+            installBundledDesktopSecret(bundled, profile)
+            assertFalse(installed.exists())
+            assertEquals("existing local key", localKey.readText())
+        } finally {
+            for (file in listOf(installed, localKey, profile, bundled, directory)) Files.deleteIfExists(file.toPath())
+        }
+    }
+
     @Test
     fun rendersMainScreenAndFullPageEditorAtDesktopAndPhoneWidths() {
         for ((phone, width, height) in listOf(Triple(false, 1050, 750), Triple(true, 390, 844))) {
@@ -53,6 +232,97 @@ class DiaryScreenTest {
             }
             render(width, height, "$prefix-calendar") {
                 DiaryTheme(state, phone) { DiaryBackdrop(state.settings) { CalendarPage(controller, state) } }
+            }
+        }
+    }
+
+    @Test
+    fun textFieldOutlineFollowsFocusAndTheme() {
+        val palettes = listOf(
+            Triple("light", "", 0xff666666.toInt()),
+            Triple("dark", "", 0xffa6a6a6.toInt()),
+            Triple("light", "#007050", 0xff007050.toInt()),
+            Triple("light", "#F3F4F7", 0xff171717.toInt()),
+        )
+        for ((theme, accent, expectedOutline) in palettes) {
+            val state = DiaryState(
+                settings = jsonObject("theme_mode" to theme, "theme_effect" to "none", "animated_wallpaper" to "none"),
+                appearance = jsonObject("accent" to accent),
+            )
+            val scene = ImageComposeScene(260, 140, coroutineContext = Dispatchers.Unconfined) {
+                DiaryTheme(state, false) {
+                    DiaryBackdrop(state.settings) {
+                        Column(Modifier.fillMaxSize().padding(12.dp)) {
+                            DiaryField("", {}, "Первое поле")
+                            Spacer(Modifier.height(8.dp))
+                            DiaryField("", {}, "Второе поле")
+                        }
+                    }
+                }
+            }
+            try {
+                fun click(y: Float) {
+                    val position = Offset(80f, y)
+                    scene.sendPointerEvent(PointerEventType.Press, position)
+                    scene.sendPointerEvent(PointerEventType.Release, position)
+                }
+                fun snapshot(millis: Long) = scene.render(millis * 1_000_000L).use { image ->
+                    image.encodeToData()!!.use { data -> ImageIO.read(ByteArrayInputStream(data.bytes)) }
+                }
+                scene.render(0).close()
+                val initial = snapshot(50)
+                click(34f)
+                scene.render(70_000_000L).close()
+                scene.render(90_000_000L).close()
+                val first = snapshot(250)
+                assertEquals(expectedOutline, first.getRGB(130, 13), "Первое поле, $theme $accent")
+                assertEquals(initial.getRGB(130, 69), first.getRGB(130, 69))
+                click(90f)
+                scene.render(270_000_000L).close()
+                scene.render(290_000_000L).close()
+                val second = snapshot(450)
+                assertEquals(initial.getRGB(130, 13), second.getRGB(130, 13))
+                assertEquals(expectedOutline, second.getRGB(130, 69), "Второе поле, $theme $accent")
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun groupListTransitionUsesMotionOnlyWhenEnabled() {
+        for (motion in listOf(true, false)) {
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            val controller = DiaryController(PreviewPlatform(true), scope)
+            val fixture = fixture(true)
+            val state = fixture.copy(
+                tasks = fixture.tasks + Entry("work-task", name = "Проверить новую группу", group = "work"),
+                settings = jsonObject("theme_mode" to "light", "theme_effect" to "none",
+                    "animated_wallpaper" to "none", "dialog_animations" to motion),
+            )
+            val scene = ImageComposeScene(320, 700, coroutineContext = Dispatchers.Unconfined) {
+                DiaryTheme(state, true) { DiaryBackdrop(state.settings) { HomePage(controller, state) } }
+            }
+            try {
+                fun snapshot(millis: Long) = scene.render(millis * 1_000_000L).use { image ->
+                    image.encodeToData()!!.use { data ->
+                        val frame = ImageIO.read(ByteArrayInputStream(data.bytes))
+                        frame.getRGB(0, 160, 320, 240, null, 0, 320)
+                    }
+                }
+                scene.render(0).close()
+                val initial = snapshot(50)
+                controller.activeGroup = "work"
+                scene.render(60_000_000L).close()
+                scene.render(75_000_000L).close()
+                val midway = snapshot(100)
+                scene.render(350_000_000L).close()
+                val settled = snapshot(400)
+                assertFalse(initial.contentEquals(settled))
+                assertEquals(!motion, midway.contentEquals(settled), "Анимации интерфейса: $motion")
+            } finally {
+                scene.close()
+                scope.cancel()
             }
         }
     }
@@ -126,15 +396,19 @@ class DiaryScreenTest {
     }
 
     @Test
-    fun readsSavedAppearanceBeforeWaitingForDiaryData() {
+    fun readsSavedAppearanceBeforeWaitingForDiaryData() = runBlocking {
         val settings = jsonObject("load_screen" to true, "font_family" to "PT Serif", "animated_wallpaper" to "none")
         val appearance = jsonObject("accent" to "#123456")
         val preferences = CompletableDeferred<String>()
         val snapshot = CompletableDeferred<String>()
+        val snapshotRequested = CompletableDeferred<Unit>()
         val platform = PreviewPlatform(false) { request ->
             when (diaryJson.parseToJsonElement(request).jsonObject.value("action")) {
                 "startup_preferences" -> preferences.await()
-                "snapshot" -> snapshot.await()
+                "snapshot" -> {
+                    snapshotRequested.complete(Unit)
+                    snapshot.await()
+                }
                 else -> error("Unexpected bridge call")
             }
         }
@@ -146,16 +420,33 @@ class DiaryScreenTest {
             assertFalse(controller.loadingPage)
             assertFalse(controller.firstFrameReady)
             preferences.complete(jsonObject("data" to jsonObject("settings" to settings, "appearance" to appearance)).toString())
+            withTimeout(5_000) { snapshotRequested.await() }
             assertEquals(settings, controller.startupAppearance?.settings)
             assertEquals(appearance, controller.startupAppearance?.appearance)
             assertTrue(controller.loadingPage)
             assertTrue(controller.firstFrameReady)
             assertNull(controller.state)
+            val startup = scope.coroutineContext[Job]!!.children.single()
             snapshot.complete(jsonObject("data" to jsonObject("version" to "test", "settings" to settings, "appearance" to appearance)).toString())
+            withTimeout(5_000) { startup.join() }
             assertEquals(settings, controller.state?.settings)
             assertFalse(controller.loadingPage)
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun previewImageFitsViewportWithoutUpscaling() {
+        val source = BufferedImage(1200, 800, BufferedImage.TYPE_INT_ARGB)
+        val encoded = ByteArrayOutputStream().also { ImageIO.write(source, "png", it) }.toByteArray()
+        for ((bounds, expected) in listOf(
+            IntSize(300, 300) to IntSize(300, 200),
+            IntSize(500, 100) to IntSize(150, 100),
+            IntSize(1600, 900) to IntSize(1200, 800),
+        )) {
+            val preview = decodePreviewImage(encoded, bounds)
+            assertEquals(expected, IntSize(preview.width, preview.height))
         }
     }
 
@@ -261,7 +552,7 @@ private class PreviewPlatform(
 ) : DiaryPlatform {
     override val needsSetup = false
     override suspend fun exchange(request: String) = response(request)
-    override fun applyReminders(plan: ReminderPlan) = Unit
+    override suspend fun applyReminders(plan: ReminderPlan) = Unit
     override fun testReminder() = Unit
     override fun requestNotificationPermission() = Unit
     override suspend fun pickFile(mime: String): LocalFile? = null

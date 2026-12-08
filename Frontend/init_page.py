@@ -2451,19 +2451,7 @@ class Front(NotesMixin, ReorderingMixin):
 
     def check_and_add_repeat_task(self):
         """Проверяет все ежедневные дела и добавляет наступившие в хранилище."""
-        tasks, date = self.back2.check_repeat_tasks()
-        for task, group_id, metadata in tasks:
-            self.back.saveB(task, group_id, is_repeat=True,
-                            deadline=metadata["deadline"], priority=metadata["priority"],
-                            info_type=metadata["info_type"], attachments=metadata.get("attachments"),
-                            execution_start=metadata.get("execution_start"), execution_end=metadata.get("execution_end"),
-                            schedule_origin=metadata.get("schedule_origin"),
-                            collapse=metadata.get("collapse", False), reminder=metadata.get("reminder", False))
-
-        if tasks:
-            self.cloud.alg_for_redact()
-            self.back.delete_empty_lines()
-
+        tasks, _ = self.back2.check_repeat_tasks()
         return bool(tasks)
 
     def render_daily_repeat_tasks(self):
@@ -2569,20 +2557,7 @@ class Front(NotesMixin, ReorderingMixin):
 
     def check_and_add_postponed_task(self):
         """Добавляет отложенные дела в основной список, когда наступила их дата."""
-        tasks = self.back2.check_postponed_tasks()
-        for task, _planned_date, group_id, metadata in tasks:
-            # Отложенное дело отображается в общем списке дел.
-            self.back.saveB(task, group_id, is_repeat=True,
-                            deadline=metadata["deadline"], priority=metadata["priority"],
-                            info_type=metadata["info_type"], attachments=metadata.get("attachments"),
-                            execution_start=metadata.get("execution_start"), execution_end=metadata.get("execution_end"),
-                            schedule_origin=metadata.get("schedule_origin"),
-                            collapse=metadata.get("collapse", False), reminder=metadata.get("reminder", False))
-
-        if tasks:
-            self.cloud.alg_for_redact()
-            self.back.delete_empty_lines()
-        return bool(tasks)
+        return bool(self.back2.check_postponed_tasks())
 
     def _iter_task_cards(self, group_settings, *, groups, tasks):
         tasks = self._sort_tasks(

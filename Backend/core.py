@@ -289,30 +289,40 @@ class Backend(OrderingMixin):
         дела (по умолчанию — сегодняшняя дата в формате ДД-ММ-ГГГГ)."""
         if text_length_error(name):
             return False
-        collapse = should_collapse_task(name, collapse)
-        name = name.replace('\n', '{N}')
         data = self._load()
-        created_date = created_date or local_today(self.web, self.page).strftime('%d-%m-%Y')
-        data["tasks"].append({
+        task = self._new_task_record(
+            name, group_id, is_repeat=is_repeat, created_date=created_date, deadline=deadline,
+            priority=priority, info_type=info_type, attachments=attachments, collapse=collapse,
+            reminder=reminder, execution_start=execution_start, execution_end=execution_end,
+            schedule_origin=schedule_origin,
+        )
+        data["tasks"].append(task)
+        self._save(data, undoable=not is_repeat)
+        return task["id"]
+
+    def _new_task_record(self, name, group_id, *, is_repeat=False, created_date=None,
+                         deadline=None, priority='Неважно', info_type='created_date', attachments=None,
+                         collapse=False, reminder=False, execution_start=None, execution_end=None,
+                         schedule_origin=None):
+        task = {
             "id": uuid.uuid4().hex,
-            "name": name,
+            "name": name.replace('\n', '{N}'),
             "status": False,
             "group": group_id,
             "is_repeat": bool(is_repeat),
-            "created_date": created_date,
+            "created_date": created_date or local_today(self.web, self.page).strftime('%d-%m-%Y'),
             "deadline": deadline or "",
             "priority": priority or "Неважно",
             "info_type": info_type or "created_date",
             "execution_start": execution_start or "",
             "execution_end": execution_end or "",
             "attachments": deepcopy(attachments or []),
-            "collapse": collapse,
+            "collapse": should_collapse_task(name, collapse),
             "reminder": bool(reminder),
-        })
+        }
         if schedule_origin:
-            data["tasks"][-1]["schedule_origin"] = dict(schedule_origin)
-        self._save(data, undoable=not is_repeat)
-        return data["tasks"][-1]["id"]
+            task["schedule_origin"] = dict(schedule_origin)
+        return task
 
     def get_device(self):
         return self.phone

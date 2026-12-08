@@ -11,6 +11,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.TimeZone
@@ -115,10 +117,8 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
         }
         if (validation.isNotEmpty()) return
         controller.work {
-            controller.update("save", "section" to editor.section, "group" to group,
+            val fields = arrayOf("section" to editor.section, "group" to group,
                 "id" to entry?.id, "text" to text, "kept" to kept.map(Attachment::id),
-                "added" to added.map { jsonObject("name" to it.file.name, "path" to it.file.path) },
-                "edits" to JsonObject(edits.mapNotNull { (id, value) -> value.edit.json()?.let { id to it } }.toMap()),
                 "priority" to if (mode == "priority") priority else "Неважно",
                 "reminder" to reminder, "collapse" to collapsed,
                 "info_type" to mode, "deadline" to if (mode == "deadline" && !repeating) deadline else "",
@@ -127,6 +127,13 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                 "planned" to planned, "repeat_type" to repeatMode, "repeat_value" to repeatValue,
                 "deadline_days" to if (mode == "deadline") days else "",
             )
+            val files = added.map { it.file }
+            val photoEdits = edits.toMap()
+            val (addedFiles, encodedEdits) = withContext(Dispatchers.Default) {
+                files.map { jsonObject("name" to it.name, "path" to it.path) } to
+                    JsonObject(photoEdits.mapNotNull { (id, value) -> value.edit.json()?.let { id to it } }.toMap())
+            }
+            controller.update("save", *fields, "added" to addedFiles, "edits" to encodedEdits)
             close()
         }
     }
@@ -252,7 +259,7 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
     }
     crop?.let { (id, attachment, file) ->
         ImageCropDialog(controller.platform, file, edits[id]?.edit ?: PhotoEdit(), dismiss = { crop = null }) { edit ->
-            val change = edit.json()
+            val change = withContext(Dispatchers.Default) { edit.json() }
             if (change == null) edits.remove(id)
             else {
                 val edited = controller.platform.attachmentFile(attachment, edit = change)
@@ -302,13 +309,20 @@ internal fun DiaryDate(value: String, change: (String) -> Unit, label: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DateSelection(value: String, dismiss: () -> Unit, change: (String) -> Unit) {
+    val colors = LocalDiaryColors.current
+    val pickerColors = DatePickerDefaults.colors(containerColor = colors.dialog)
     val picker = rememberDatePickerState(initialSelectedDateMillis = legacyDate(value)
         ?.atStartOfDayIn(TimeZone.UTC)?.toEpochMilliseconds())
     DatePickerDialog(onDismissRequest = dismiss,
-        confirmButton = { TextButton(onClick = {
+        modifier = Modifier.border(1.dp, colors.softBorder, DiaryDialogShape),
+        shape = DiaryDialogShape,
+        colors = pickerColors,
+        confirmButton = { DiaryAction("Выбрать", primary = true) {
             picker.selectedDateMillis?.let { change(Instant.fromEpochMilliseconds(it).toLocalDateTime(TimeZone.UTC).date.legacyText()) }
             dismiss()
-        }) { Text("Выбрать") } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Отмена") } }) { DatePicker(picker) }
+        } },
+        dismissButton = { DiaryAction("Отмена", onClick = dismiss) }) {
+        DatePicker(picker, colors = pickerColors)
+    }
 }
 

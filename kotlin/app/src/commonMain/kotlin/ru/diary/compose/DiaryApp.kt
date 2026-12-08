@@ -1,6 +1,8 @@
 package ru.diary.compose
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,11 +21,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -113,7 +119,7 @@ internal class DiaryController(
     suspend fun refreshInBackground() {
         if (busy || !serial.tryLock()) return
         try {
-            val result = withContext(Dispatchers.Default) { readState("background_refresh") }
+            val result = readState("background_refresh")
             applyState(result, "background_refresh")
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -125,7 +131,7 @@ internal class DiaryController(
     }
 
     private suspend fun readState(action: String, vararg fields: Pair<String, Any?>): DiaryState =
-        diaryJson.decodeFromJsonElement(platform.call(action, *fields))
+        withContext(Dispatchers.Default) { diaryJson.decodeFromJsonElement(platform.call(action, *fields)) }
 
     suspend fun update(action: String = "snapshot", vararg fields: Pair<String, Any?>) {
         applyState(readState(action, *fields), action)
@@ -139,7 +145,9 @@ internal class DiaryController(
             if (old?.reminders() != reminders) platform.applyReminders(reminders)
             if (result.settings.value("icon_pack") == "custom" &&
                 (old?.settings?.value("icon_pack") != "custom" || result.iconRevision != old.iconRevision)) {
-                customIcons = platform.call("icons").jsonObject.mapValues { (_, value) -> value.jsonPrimitive.content }
+                customIcons = withContext(Dispatchers.Default) {
+                    platform.call("icons").jsonObject.mapValues { (_, value) -> value.jsonPrimitive.content }
+                }
             }
             if (old != null && !old.locked && action == "toggle") {
                 val oldAwards = (old.achievements["awards"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
@@ -169,7 +177,7 @@ internal class DiaryController(
     }
     fun dismissAward() { if (awardQueue.isNotEmpty()) awardQueue.removeAt(0) }
     fun start() = work {
-        startupAppearance = diaryJson.decodeFromJsonElement<DiaryState>(platform.call("startup_preferences"))
+        startupAppearance = readState("startup_preferences")
         loadingPage = startupAppearance?.settings?.flag("load_screen", true) == true
         update()
     }
@@ -273,6 +281,8 @@ internal fun DiaryApp(controller: DiaryController, onFirstFrameReady: () -> Unit
     if (!controller.firstFrameReady) return
     SideEffect(onFirstFrameReady)
     DiaryTheme(state, platform.mobile) {
+        val motion = LocalDiaryMotion.current
+        val screenShift = with(LocalDensity.current) { (if (platform.mobile) 24.dp else 16.dp).roundToPx() }
         CompositionLocalProvider(LocalCustomIcons provides controller.customIcons) {
             DiaryBackdrop(state.settings, controller.wallpaperPreview) {
                 Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
@@ -283,12 +293,12 @@ internal fun DiaryApp(controller: DiaryController, onFirstFrameReady: () -> Unit
                             error = controller.failure, retry = controller::start, onCatch = controller::recordGame)
                         state.locked -> Unlock(controller)
                         else -> {
-                            val animated = state.settings.flag("dialog_animations", true)
                             val route = DiaryRoute(controller.page, controller.routes.size + if (controller.editor == null) 0 else 1, controller.editor)
                             AnimatedContent(route, modifier = Modifier.fillMaxSize(), transitionSpec = {
                                 val direction = if (targetState.depth < initialState.depth) -1 else 1
-                                if (animated) (fadeIn(tween(190)) + slideInHorizontally(tween(230)) { direction * it / 12 })
-                                    .togetherWith(fadeOut(tween(140)) + slideOutHorizontally(tween(190)) { -direction * it / 16 })
+                                if (motion) (fadeIn(tween(160)) + slideInHorizontally(tween(210, easing = LinearOutSlowInEasing)) {
+                                    direction * screenShift
+                                }).togetherWith(fadeOut(tween(120)) + slideOutHorizontally(tween(150)) { -direction * screenShift / 2 })
                                     .using(SizeTransform(clip = false))
                                 else EnterTransition.None togetherWith ExitTransition.None
                             }, label = "Экраны Дневника") { screen ->
@@ -310,7 +320,7 @@ internal fun DiaryApp(controller: DiaryController, onFirstFrameReady: () -> Unit
                     }
                     if (controller.busy && !controller.loadingPage && controller.state != null &&
                         (controller.page != "home" || controller.editor != null)) {
-                        CircularProgressIndicator(Modifier.align(Alignment.TopEnd).padding(10.dp).size(22.dp), strokeWidth = 2.5.dp)
+                        LoadingRing(Modifier.align(Alignment.TopEnd).padding(10.dp), color = MaterialTheme.colorScheme.primary)
                     }
                     SnackbarHost(controller.messages, Modifier.align(Alignment.BottomCenter).padding(12.dp))
                     controller.award?.let { award ->
@@ -319,21 +329,21 @@ internal fun DiaryApp(controller: DiaryController, onFirstFrameReady: () -> Unit
                 }
                 controller.image?.let { ImagePreviewDialog(controller, it) }
                 controller.alert?.let { alert ->
-                    AlertDialog(onDismissRequest = { controller.alert = null }, title = { Text(alert.title) },
+                    DiaryDialog(onDismissRequest = { controller.alert = null }, title = { Text(alert.title) },
                         text = { Text(alert.text) },
-                        confirmButton = { TextButton(onClick = { controller.alert = null; alert.accept() }) { Text("Подтвердить") } },
-                        dismissButton = { TextButton(onClick = { controller.alert = null }) { Text("Отмена") } })
+                        confirmButton = { DiaryAction("Подтвердить", primary = true) { controller.alert = null; alert.accept() } },
+                        dismissButton = { DiaryAction("Отмена") { controller.alert = null } })
                 }
                 controller.availableUpdate?.let { update ->
                     val uri = LocalUriHandler.current
-                    AlertDialog(onDismissRequest = { controller.availableUpdate = null },
+                    DiaryDialog(onDismissRequest = { controller.availableUpdate = null },
                         title = { Text("Доступна новая версия") },
                         text = { Text("Дневник ${update.value("version")}") },
-                        confirmButton = { TextButton(onClick = {
+                        confirmButton = { DiaryAction("Скачать", primary = true) {
                             controller.availableUpdate = null
                             uri.openUri(update.value("download_url"))
-                        }) { Text("Скачать") } },
-                        dismissButton = { TextButton(onClick = { controller.availableUpdate = null }) { Text("Позже") } })
+                        } },
+                        dismissButton = { DiaryAction("Позже") { controller.availableUpdate = null } })
                 }
             }
         }
@@ -394,10 +404,11 @@ private fun Unlock(controller: DiaryController) {
 
 @Composable
 internal fun PageTitle(title: String, back: () -> Unit, trailing: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(vertical = 5.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        SymbolButton(DiarySymbol.ARROW_BACK, "Назад", size = 40.dp, radius = 20.dp, click = back)
-        Text(title, Modifier.weight(1f), fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
+        SymbolButton(DiarySymbol.ARROW_BACK, "Назад", size = 48.dp, radius = 16.dp, click = back)
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold)
         trailing()
     }
 }
@@ -440,10 +451,16 @@ internal fun DiaryField(
 ) {
     val colors = LocalDiaryColors.current
     val focus = remember { FocusRequester() }
+    val motion = LocalDiaryMotion.current
     var revealing by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val outline by animateColorAsState(if (focused) colors.inputFocusOutline else colors.softBorder,
+        if (motion) tween(120) else snap(), label = "Фокус поля")
+    val outlineWidth = if (!focused) 1.dp else if (colors.glass == "none") 2.dp else 1.5.dp
     val shape = RoundedCornerShape(12.dp)
     LaunchedEffect(autofocus) { if (autofocus) focus.requestFocus() }
-    BasicTextField(value, change, modifier.heightIn(min = 48.dp).focusRequester(focus),
+    BasicTextField(value, change, modifier.heightIn(min = 48.dp).focusRequester(focus)
+        .onFocusChanged { focused = it.isFocused },
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
         cursorBrush = SolidColor(colors.text), singleLine = !multiline, minLines = 1, maxLines = if (multiline) 10 else 1,
         visualTransformation = if (password && !revealing) PasswordVisualTransformation() else VisualTransformation.None,
@@ -451,7 +468,7 @@ internal fun DiaryField(
             else KeyboardType.Text, imeAction = if (submit != null) ImeAction.Done else ImeAction.Default),
         keyboardActions = KeyboardActions(onDone = { submit?.invoke() }),
         decorationBox = { input ->
-            Row(Modifier.heightIn(min = 48.dp).clip(shape).background(colors.button).border(1.dp, colors.softBorder, shape)
+            Row(Modifier.heightIn(min = 48.dp).clip(shape).background(colors.inputSurface).border(outlineWidth, outline, shape)
                 .padding(start = 15.dp, end = if (password) 4.dp else 15.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 if (leading != null) MaterialGlyph(leading, 22.dp, colors.muted)
@@ -460,7 +477,7 @@ internal fun DiaryField(
                     input()
                 }
                 if (password) SymbolButton(if (revealing) DiarySymbol.VISIBILITY_OFF else DiarySymbol.VISIBILITY,
-                    if (revealing) "Скрыть пароль" else "Показать пароль", size = 33.dp, fill = androidx.compose.ui.graphics.Color.Transparent) {
+                    if (revealing) "Скрыть пароль" else "Показать пароль", size = 33.dp, fill = Color.Transparent) {
                     revealing = !revealing
                 }
             }
@@ -485,11 +502,26 @@ internal fun Choice(label: String, value: String, choices: List<Pair<String, Str
                     color = colors.text, style = MaterialTheme.typography.bodyMedium)
                 MaterialGlyph(DiarySymbol.EXPAND_MORE, 20.dp, colors.muted)
             }
-            DropdownMenu(open, { open = false }, Modifier.width(with(density) { width.toDp() }).heightIn(max = 340.dp),
-                containerColor = colors.surface) {
+            DropdownMenu(
+                expanded = open,
+                onDismissRequest = { open = false },
+                modifier = Modifier.width(with(density) { width.toDp() }).heightIn(max = 340.dp),
+                shape = DiaryMenuShape,
+                containerColor = colors.surface,
+            ) {
                 choices.forEach { (key, title) ->
-                    DropdownMenuItem(text = { Text(title) }, onClick = { open = false; change(key) },
-                        trailingIcon = if (key == value) ({ MaterialGlyph(DiarySymbol.CHECK, 18.dp) }) else null)
+                    val selected = key == value
+                    DropdownMenuItem(
+                        text = { Text(title) },
+                        onClick = {
+                            open = false
+                            change(key)
+                        },
+                        modifier = DiaryMenuItemModifier.background(
+                            if (selected) colors.inputSurface else Color.Transparent,
+                        ),
+                        trailingIcon = if (selected) ({ MaterialGlyph(DiarySymbol.CHECK, 18.dp) }) else null,
+                    )
                 }
             }
         }

@@ -15,8 +15,9 @@ val desktopResources = layout.buildDirectory.dir("desktopResources")
 val generatedIconResources = layout.buildDirectory.dir("diaryAndroidResources")
 val bundledDropboxAssets = layout.buildDirectory.dir("diaryPrivateAssets")
 val bundledDropboxConfig = providers.gradleProperty("diaryDropboxConfig").orNull?.let { file(it) }
-val includeAndroidSecret = providers.gradleProperty("diaryIncludeSecret").map(String::toBooleanStrict).orElse(true)
-val pythonExecutable = providers.gradleProperty("diaryPython").orElse("python")
+val includeSecret = providers.gradleProperty("diaryIncludeSecret").map(String::toBooleanStrict).orElse(true)
+val configuredPython = providers.gradleProperty("diaryPython").filter { it.isNotBlank() }
+val pythonExecutable = configuredPython.orElse("python")
 val desktopMainClass = "ru.diary.compose.DesktopMainKt"
 val diaryVersion = providers.fileContents(repository.file("Backend/version.py")).asText.map {
     Regex("APP_VERSION\\s*=\\s*\"([^\"]+)\"").find(it)!!.groupValues[1]
@@ -117,7 +118,7 @@ if (bundledDropboxConfig != null) {
 val stageDropboxConfig by tasks.registering(Sync::class) {
     if (bundledDropboxConfig != null) {
         from(bundledDropboxConfig) { rename { "diary-config.json" } }
-    } else if (includeAndroidSecret.get()) {
+    } else if (includeSecret.get()) {
         from(repository.file("secret.py"))
     }
     into(bundledDropboxAssets)
@@ -176,6 +177,11 @@ val bundleDesktopBackend by tasks.registering(Exec::class) {
     }
 }
 
+val stageDesktopSecret by tasks.registering(Sync::class) {
+    if (includeSecret.get()) from(repository.file("secret.py"))
+    into(desktopResources.map { it.dir("windows/defaults") })
+}
+
 compose.desktop {
     application {
         from(kotlin.targets["desktop"])
@@ -191,7 +197,10 @@ compose.desktop {
 }
 
 tasks.matching { it.name in setOf("prepareAppResources", "prepareReleaseAppResources") }.configureEach {
-    dependsOn(bundleDesktopBackend)
+    dependsOn(bundleDesktopBackend, stageDesktopSecret)
+}
+tasks.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
+    inputs.files(stageDesktopSecret).withPropertyName("bundledDesktopSecret")
 }
 val desktopCompilation = kotlin.targets["desktop"].compilations["main"]
 val desktopRuntime = configurations.named("desktopRuntimeClasspath")
@@ -205,9 +214,10 @@ tasks.register<JavaExec>("runFromSource") {
 }
 
 tasks.withType<JavaExec>().matching { it.name == "run" || it.name == "runFromSource" }.configureEach {
+    val localPython = repository.file(".venv-kotlin/Scripts/python.exe").asFile
     workingDir(repository.asFile)
     environment("DIARY_SOURCE_DIR", repository.asFile.absolutePath)
-    environment("DIARY_PYTHON", pythonExecutable.get())
+    environment("DIARY_PYTHON", configuredPython.orNull ?: localPython.takeIf { it.isFile }?.absolutePath ?: "python")
 }
 
 val installer = layout.projectDirectory.file("installer/Diary.iss")

@@ -7,9 +7,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -49,7 +49,7 @@ internal fun LoadingPage(onCatch: (Int) -> Unit, exit: (() -> Unit)? = null, err
         Column(Modifier.widthIn(max = 336.dp).fillMaxWidth().background(colors.loading, shape)
             .border(.5.dp, colors.border, shape).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (error.isEmpty()) CircularProgressIndicator(Modifier.size(36.dp), color = colors.text, strokeWidth = 3.dp)
+            if (error.isEmpty()) LoadingRing(size = 36.dp, strokeWidth = 3.dp)
             Text("Загрузка", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             if (error.isNotEmpty()) {
                 Text(error, textAlign = TextAlign.Center)
@@ -150,9 +150,8 @@ private fun LoadingGame(onCatch: (Int) -> Unit) {
                                 .clickable(role = Role.Checkbox) { catch(slot, card.id) }
                                 .semantics { contentDescription = "Поймать галочку" }.padding(10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                val checkShape = RoundedCornerShape(3.dp)
-                                Box(Modifier.size(19.dp).background(if (card.caught) colors.accent else colors.surface, checkShape)
-                                    .border(2.dp, colors.accent, checkShape), contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(19.dp).background(if (card.caught) colors.accent else colors.surface, CircleShape)
+                                    .border(2.dp, colors.accent, CircleShape), contentAlignment = Alignment.Center) {
                                     if (card.caught) MaterialGlyph(DiarySymbol.CHECK, 16.dp, colors.background)
                                 }
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {

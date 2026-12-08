@@ -10,12 +10,55 @@ import zipfile
 
 from PIL import Image
 
+from Backend.data_archive import create_data_archive
+from Backend.storage import empty_data
 from Backend.usage_notes import USAGE_NOTES
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class DiaryBridgeTest(unittest.TestCase):
+    def test_local_profile_can_be_copied_to_dropbox_without_changing_original(self):
+        executable = os.getenv("DIARY_TEST_BACKEND")
+        command = [executable] if executable else [sys.executable, str(ROOT / "diary_bridge.py")]
+        env = {key: value for key, value in os.environ.items()
+               if not key.upper().startswith("DROPBOX_") and not key.upper().endswith("_PROXY")
+               and key.upper() not in {"ND_ENCRYPTION_KEYWORD", "FLET_APP_STORAGE_DATA"}}
+        env["HTTPS_PROXY"] = "http://127.0.0.1:1"
+        env["NO_PROXY"] = ""
+
+        def invoke(*args, payload=b""):
+            run = subprocess.run(command + list(map(str, args)), input=payload, env=env,
+                                 capture_output=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr.decode(errors="replace"))
+            return run.stdout
+
+        with tempfile.TemporaryDirectory() as directory:
+            local = Path(directory) / "local"
+            dropbox = Path(directory) / "dropbox"
+            local.mkdir()
+            dropbox.mkdir()
+            request = {"action": "save", "args": {"section": "tasks", "group": "default", "id": None,
+                                                   "text": "Локальное дело", "kept": [], "added": []}}
+            setting = {"action": "setting", "args": {"name": "theme_style", "value": "nord"}}
+            commands = ("\n".join(json.dumps(item) for item in (request, setting)) + "\n").encode()
+            saved = json.loads(invoke(local, payload=commands).splitlines()[-1])["data"]
+            self.assertFalse(saved["cloud_configured"])
+            tracked = (".diary-key", "saves/tasks.json", "settings/settings.txt")
+            original = {name: (local / name).read_bytes() for name in tracked}
+
+            (dropbox / "secret.py").write_text('ENCRYPTION_KEYWORD = "test encryption key"\n'
+                                              'DROPBOX_ACCESS_TOKEN = "test access token"\n', encoding="utf-8")
+            archive = invoke("--export-local-profile", local)
+            invoke("--import-local-profile", dropbox, payload=archive)
+            copied = json.loads(invoke(dropbox, payload=b'{"action":"snapshot"}\n'))["data"]
+
+            self.assertTrue(copied["cloud_configured"])
+            self.assertEqual(copied["tasks"], saved["tasks"])
+            self.assertEqual(copied["settings"]["theme_style"], "nord")
+            self.assertEqual({name: (local / name).read_bytes() for name in tracked}, original)
+            self.assertFalse((dropbox / ".diary-key").exists())
+
     def test_android_reads_secret_from_private_app_directory(self):
         env = {key: value for key, value in os.environ.items()
                if not key.startswith("DROPBOX_") and key != "ND_ENCRYPTION_KEYWORD"}
@@ -150,3 +193,36 @@ assert not (root / ".diary-key").exists()
              id=item["id"], attachment=item["attachments"][0]["id"])
         with Image.open(cropped_path) as bitmap:
             self.assertEqual((2, 8), bitmap.size)
+
+        schedules = empty_data()
+        schedules["groups"].append({"id": "work", "name": "Работа", "type": "tasks"})
+        schedules["repeat_tasks"].append({
+            "id": "daily", "name": "Ежедневное дело", "group": "work", "last_date": "01-01-2000",
+            "repeat_type": "day", "repeat_value": 1, "priority": "Важно", "reminder": True,
+        })
+        schedules["postponed"].append({
+            "id": "later", "name": "Отложенное дело", "group": "work", "date": "01-01-2000",
+        })
+        archive.write_bytes(create_data_archive(schedules))
+        call("file", operation="import", path=str(archive))
+
+        state = call("snapshot")
+        generated = {task["schedule_origin"]["template_id"]: task for task in state["tasks"]}
+        self.assertEqual({"daily", "later"}, generated.keys())
+        daily = generated["daily"]
+        self.assertEqual("work", daily["group"])
+        self.assertTrue(daily["is_repeat"])
+        self.assertEqual("Важно", daily["priority"])
+        self.assertTrue(daily["reminder"])
+        self.assertEqual(daily["created_date"], state["repeat_tasks"][0]["last_date"])
+        self.assertFalse(state["postponed"])
+        self.assertEqual(state["tasks"], call("background_refresh")["tasks"])
+
+        # A partial write can leave the task saved while its template still appears due.
+        schedules["tasks"] = state["tasks"]
+        archive.write_bytes(create_data_archive(schedules))
+        call("file", operation="import", path=str(archive))
+        retried = call("snapshot")
+        self.assertEqual(state["tasks"], retried["tasks"])
+        self.assertEqual(state["repeat_tasks"], retried["repeat_tasks"])
+        self.assertFalse(retried["postponed"])

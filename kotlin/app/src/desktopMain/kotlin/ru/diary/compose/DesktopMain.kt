@@ -27,7 +27,10 @@ import java.awt.image.BufferedImage
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
+import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -66,8 +69,9 @@ internal actual fun DiaryBackHandler(platform: DiaryPlatform, enabled: Boolean, 
 private class DesktopDiary : DiaryPlatform {
     override val mobile = false
     private val source = System.getenv("DIARY_SOURCE_DIR")?.let(::File)
-    private val dataRoot = System.getenv("DIARY_DATA_DIR")?.let(::File) ?: source
+    private val profileRoot = System.getenv("DIARY_DATA_DIR")?.let(::File) ?: source
         ?: File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "Diary")
+    private var dataRoot = profileRoot
     override val needsSetup = false
     var back: (() -> Unit)? = null
     private var child: Process? = null
@@ -84,13 +88,16 @@ private class DesktopDiary : DiaryPlatform {
     @Synchronized
     private fun startBridge() {
         if (child?.isAlive == true) return
-        dataRoot.mkdirs()
         val command = if (source != null) {
-            listOf(System.getenv("DIARY_PYTHON") ?: "python", source.resolve("diary_bridge.py").absolutePath)
+            val python = System.getenv("DIARY_PYTHON")?.takeIf { it.isNotBlank() } ?: "python"
+            listOf(python, source.resolve("diary_bridge.py").absolutePath)
         } else {
-            listOf(File(System.getProperty("compose.application.resources.dir"))
-                .resolve("backend/DiaryBackend/DiaryBackend.exe").absolutePath)
+            val resources = File(System.getProperty("compose.application.resources.dir"))
+            val backend = resources.resolve("backend/DiaryBackend/DiaryBackend.exe")
+            dataRoot = prepareBundledProfile(resources.resolve("defaults/secret.py"), profileRoot, backend)
+            listOf(backend.absolutePath)
         }
+        dataRoot.mkdirs()
         val process = ProcessBuilder(command + dataRoot.absolutePath).directory(dataRoot)
             .redirectError(ProcessBuilder.Redirect.INHERIT).start()
         child = process
@@ -106,7 +113,7 @@ private class DesktopDiary : DiaryPlatform {
         }
     }
 
-    override fun applyReminders(plan: ReminderPlan) {
+    override suspend fun applyReminders(plan: ReminderPlan) {
         reminderExecutor.execute {
             val now = Clock.System.now()
             val old = reminder
@@ -178,7 +185,10 @@ private class DesktopDiary : DiaryPlatform {
 
     override suspend fun copyFile(file: LocalFile, picture: LocalFile?) {
         val source = File(file.path)
-        val bitmap = picture?.let { withContext(Dispatchers.IO) { ImageIO.read(File(it.path)) } }
+        val bitmap = picture?.let {
+            val data = readFile(it)
+            withContext(Dispatchers.Default) { data.inputStream().use(ImageIO::read) }
+        }
         val clipboardData = object : Transferable {
             override fun getTransferDataFlavors() = if (bitmap == null) arrayOf(DataFlavor.javaFileListFlavor)
                 else arrayOf(DataFlavor.javaFileListFlavor, DataFlavor.imageFlavor)
@@ -230,7 +240,8 @@ private class DesktopDiary : DiaryPlatform {
         if (file != null) {
             val source = File(file.path)
             require(source.length() in 1..16_384) { "Некорректный файл конфигурации Dropbox." }
-            validateDropboxConfig(diaryJson.parseToJsonElement(source.readText().trimStart('\uFEFF')))
+            val content = source.readText()
+            withContext(Dispatchers.Default) { validateDropboxConfig(diaryJson.parseToJsonElement(content.trimStart('\uFEFF'))) }
             dataRoot.mkdirs()
             source.copyTo(dataRoot.resolve("diary-config.json"), overwrite = true)
         }
@@ -241,6 +252,76 @@ private class DesktopDiary : DiaryPlatform {
         reminderExecutor.shutdownNow()
         trayIcon?.let { SystemTray.getSystemTray().remove(it) }
         child?.destroy()
+    }
+}
+
+private fun prepareBundledProfile(bundled: File, profile: File, backend: File): File {
+    if (!profile.resolve(".diary-key").isFile) {
+        installBundledDesktopSecret(bundled, profile)
+        return profile
+    }
+    if (profile.resolve("secret.py").exists() || profile.resolve("diary-config.json").exists()) return profile
+
+    val target = profile.resolve("dropbox-profile")
+    if (target.resolve("secret.py").isFile) return target
+    if (!bundled.isFile) return profile
+
+    try {
+        val staging = Files.createTempDirectory(profile.canonicalFile.toPath(), ".dropbox-profile-").toFile()
+        try {
+            installBundledDesktopSecret(bundled, staging)
+            copyLocalProfile(backend, profile, staging)
+            try {
+                Files.move(staging.toPath(), target.toPath())
+            } catch (error: FileAlreadyExistsException) {
+                if (!target.resolve("secret.py").isFile) throw error
+            }
+        } finally {
+            staging.deleteRecursively()
+        }
+        return target
+    } catch (error: IOException) {
+        System.err.println("Не удалось подготовить профиль Dropbox: ${error.javaClass.simpleName}. Открывается локальный профиль.")
+        return profile
+    }
+}
+
+private fun copyLocalProfile(backend: File, source: File, target: File) {
+    val exporter = ProcessBuilder(backend.absolutePath, "--export-local-profile", source.absolutePath)
+        .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+    try {
+        val importer = ProcessBuilder(backend.absolutePath, "--import-local-profile", target.absolutePath)
+            .redirectOutput(ProcessBuilder.Redirect.INHERIT)
+            .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        try {
+            exporter.inputStream.use { input -> importer.outputStream.use { input.copyTo(it) } }
+            val exportStatus = exporter.waitFor()
+            val importStatus = importer.waitFor()
+            if (exportStatus != 0 || importStatus != 0) throw IOException("Не удалось скопировать локальные дела в профиль Dropbox.")
+        } finally {
+            if (importer.isAlive) importer.destroyForcibly()
+        }
+    } finally {
+        if (exporter.isAlive) exporter.destroyForcibly()
+    }
+}
+
+internal fun installBundledDesktopSecret(bundled: File, dataRoot: File) {
+    val target = dataRoot.resolve("secret.py")
+    if (!bundled.isFile || target.exists() || dataRoot.resolve("diary-config.json").exists() ||
+        dataRoot.resolve(".diary-key").exists() || dataRoot.resolve("saves").exists() ||
+        dataRoot.resolve("settings").exists()
+    ) return
+
+    Files.createDirectories(dataRoot.toPath())
+    val temporary = Files.createTempFile(dataRoot.toPath(), ".diary-secret-", ".tmp")
+    try {
+        Files.copy(bundled.toPath(), temporary, StandardCopyOption.REPLACE_EXISTING)
+        Files.move(temporary, target.toPath())
+    } catch (_: FileAlreadyExistsException) {
+        // Another instance initialized this profile first.
+    } finally {
+        Files.deleteIfExists(temporary)
     }
 }
 

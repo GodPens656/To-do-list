@@ -224,7 +224,7 @@ private fun Customize(controller: DiaryController, state: DiaryState) {
         })
     Text("Цвета обоев подстраиваются под акцентный цвет темы.", color = colors.muted, style = MaterialTheme.typography.bodySmall)
     HorizontalDivider(color = colors.softBorder)
-    SettingSwitch("Анимации от диалогов", settings.flag("dialog_animations", true)) { controller.settings("dialog_animations", it) }
+    SettingSwitch("Анимации интерфейса", settings.flag("dialog_animations", true)) { controller.settings("dialog_animations", it) }
     Text("Отключение анимации открытия окон улучшает производительность.", color = colors.muted, style = MaterialTheme.typography.bodySmall)
     HorizontalDivider(color = colors.softBorder)
     Choice("Положение панели кнопок", settings.value("action_panel_position", "left"), panelPositions) {
@@ -487,7 +487,7 @@ private fun GroupsSettings(controller: DiaryController, state: DiaryState, modif
 
 @Composable
 internal fun GroupActionsMenu(controller: DiaryController, group: Group, open: Boolean, dismiss: () -> Unit) {
-    DropdownMenu(open, dismiss, containerColor = LocalDiaryColors.current.surface) {
+    DropdownMenu(open, dismiss, shape = DiaryMenuShape, containerColor = LocalDiaryColors.current.surface) {
         if (!group.isShared) MenuAction("Редактировать", DiarySymbol.EDIT) {
             dismiss(); controller.open("group:${group.id}")
         }

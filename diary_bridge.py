@@ -8,11 +8,14 @@ import secrets
 import sys
 from dataclasses import asdict
 from datetime import date, datetime
+from io import BytesIO
+from zipfile import ZipFile
 
 
 _client = None
 _DROPBOX_CONFIG_KEYS = ("DROPBOX_ACCESS_TOKEN", "DROPBOX_APP_KEY", "DROPBOX_REFRESH_TOKEN", "DROPBOX_APP_SECRET")
 _CONFIG_KEYS = {"ENCRYPTION_KEYWORD", *_DROPBOX_CONFIG_KEYS}
+_TRANSFER_SETTINGS = ("settings/settings.txt", "settings/custom_icon_pack.zip")
 
 
 def _read_config(path):
@@ -514,7 +517,53 @@ def request(root, android, message):
         return json.dumps({"error": message}, ensure_ascii=False)
 
 
+def _export_local_profile(root, output):
+    from Backend.crypto import decrypt_bytes
+    from Backend.data_archive import create_data_archive
+    from Backend.storage import SECTION_FILENAMES, empty_data
+
+    account = root / "saves/user_data/user_data.txt"
+    if account.is_file() and decrypt_bytes(account.read_bytes()).strip():
+        raise ValueError("В профиле уже выполнен вход. Используйте его настройки Dropbox.")
+    data = empty_data()
+    for key, name in SECTION_FILENAMES.items():
+        path = root / "saves" / name
+        if path.is_file():
+            data[key] = json.loads(decrypt_bytes(path.read_bytes()))
+    bundle = BytesIO(create_data_archive(data))
+    with ZipFile(bundle, "a") as archive:
+        for name in _TRANSFER_SETTINGS:
+            path = root / name
+            if path.is_file():
+                archive.writestr(name, decrypt_bytes(path.read_bytes()))
+    output.write(bundle.getbuffer())
+
+
+def _import_local_profile(root, source):
+    from Backend.crypto import write_bytes
+    from Backend.data_archive import MAX_ARCHIVE_BYTES, read_data_archive
+    from Backend.storage import save_all_sections
+
+    bundle = source.read(MAX_ARCHIVE_BYTES + 1)
+    data = read_data_archive(bundle)
+    save_all_sections(root / "saves", data)
+    with ZipFile(BytesIO(bundle)) as archive:
+        for name in _TRANSFER_SETTINGS:
+            if name in archive.namelist():
+                write_bytes(root / name, archive.read(name))
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] in ("--export-local-profile", "--import-local-profile"):
+        root = Path(sys.argv[2]).resolve()
+        output = sys.stdout.buffer
+        sys.stdout = sys.stderr
+        _configure(root, android=False)
+        if sys.argv[1] == "--export-local-profile":
+            _export_local_profile(root, output)
+        else:
+            _import_local_profile(root, sys.stdin.buffer)
+        return
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
     output = sys.stdout

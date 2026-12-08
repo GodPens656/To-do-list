@@ -1,6 +1,11 @@
 package ru.diary.compose
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
@@ -9,6 +14,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,9 +28,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -67,8 +77,51 @@ internal fun MaterialGlyph(symbol: DiarySymbol, size: Dp = 24.dp, tint: Color = 
         Text(symbol.glyph, style = TextStyle(
             fontFamily = family, fontSize = size.value.sp, lineHeight = size.value.sp,
             letterSpacing = 0.sp,
-        ), color = tint, maxLines = 1, softWrap = false, modifier = Modifier.semantics(mergeDescendants = true) {})
+        ), color = tint, maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics {})
     }
+}
+
+internal val DiaryDialogShape = RoundedCornerShape(22.dp)
+internal val DiaryMenuShape = RoundedCornerShape(16.dp)
+internal val DiaryMenuItemModifier = Modifier.padding(horizontal = 4.dp).clip(RoundedCornerShape(12.dp))
+
+@Composable
+internal fun DiaryDialog(
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null,
+) {
+    val colors = LocalDiaryColors.current
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        modifier = Modifier.border(1.dp, colors.softBorder, DiaryDialogShape),
+        title = title,
+        text = text,
+        confirmButton = confirmButton,
+        dismissButton = dismissButton,
+        shape = DiaryDialogShape,
+        containerColor = colors.dialog,
+        titleContentColor = colors.text,
+        textContentColor = colors.text,
+    )
+}
+
+@Composable
+internal fun LoadingRing(
+    modifier: Modifier = Modifier,
+    size: Dp = 22.dp,
+    strokeWidth: Dp = 2.5.dp,
+    color: Color = LocalDiaryColors.current.text,
+) {
+    CircularProgressIndicator(
+        modifier = modifier.size(size),
+        color = color,
+        strokeWidth = strokeWidth,
+        trackColor = LocalDiaryColors.current.text.copy(alpha = .32f),
+        gapSize = 0.dp,
+    )
 }
 
 @Composable
@@ -102,6 +155,7 @@ internal fun DiaryAction(
     primary: Boolean = false,
     enabled: Boolean = true,
     minHeight: Dp = 40.dp,
+    contentAlignment: Alignment.Horizontal = Alignment.CenterHorizontally,
     onClick: () -> Unit,
 ) {
     val colors = LocalDiaryColors.current
@@ -111,7 +165,7 @@ internal fun DiaryAction(
         .clip(CircleShape).background(fill).border(1.dp, colors.softBorder, CircleShape)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, contentAlignment),
         verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) MaterialGlyph(icon, 20.dp, ink)
         Text(text, style = MaterialTheme.typography.labelLarge, color = ink)
@@ -121,12 +175,13 @@ internal fun DiaryAction(
 @Composable
 internal fun CategoryRow(
     title: String, icon: DiarySymbol, modifier: Modifier = Modifier,
-    trailing: DiarySymbol = DiarySymbol.CHEVRON_RIGHT, onClick: () -> Unit,
+    trailing: DiarySymbol = DiarySymbol.CHEVRON_RIGHT, expanded: Boolean? = null, onClick: () -> Unit,
 ) {
     val colors = LocalDiaryColors.current
     val shape = RoundedCornerShape(12.dp)
     Row(modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(colors.button)
         .border(1.dp, colors.softBorder, shape).clickable(role = Role.Button, onClick = onClick)
+        .semantics { if (expanded != null) stateDescription = if (expanded) "Развёрнуто" else "Свёрнуто" }
         .padding(start = 4.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         val badge = RoundedCornerShape(12.dp)
@@ -136,7 +191,15 @@ internal fun CategoryRow(
             MaterialGlyph(icon, 24.dp, colors.categoryIcon)
         }
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-        MaterialGlyph(trailing, 20.dp)
+        if (expanded == null) {
+            MaterialGlyph(trailing, 20.dp, colors.muted)
+        } else {
+            val rotation by animateFloatAsState(if (expanded) 180f else 0f,
+                if (LocalDiaryMotion.current) tween(160) else snap(), label = "Стрелка раздела")
+            Box(Modifier.graphicsLayer { rotationZ = rotation }) {
+                MaterialGlyph(DiarySymbol.EXPAND_MORE, 20.dp, colors.muted)
+            }
+        }
     }
 }
 
@@ -156,11 +219,12 @@ internal fun ControlledCategory(
 ) {
     val colors = LocalDiaryColors.current
     val shape = RoundedCornerShape(12.dp)
+    val motion = LocalDiaryMotion.current
     Column(modifier.clip(shape).background(colors.surface).border(1.dp, colors.softBorder, shape)) {
-        CategoryRow(title, icon, trailing = if (expanded) DiarySymbol.KEYBOARD_ARROW_UP else DiarySymbol.EXPAND_MORE) {
-            change(!expanded)
-        }
-        AnimatedVisibility(expanded, enter = expandVertically(), exit = shrinkVertically()) {
+        CategoryRow(title, icon, expanded = expanded) { change(!expanded) }
+        AnimatedVisibility(expanded,
+            enter = if (motion) expandVertically(tween(190), expandFrom = Alignment.Top) else EnterTransition.None,
+            exit = if (motion) shrinkVertically(tween(140), shrinkTowards = Alignment.Top) else ExitTransition.None) {
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
         }
     }

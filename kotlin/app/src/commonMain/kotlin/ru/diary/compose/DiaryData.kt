@@ -1,5 +1,7 @@
 package ru.diary.compose
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
@@ -112,7 +114,7 @@ internal interface DiaryPlatform {
     val mobile: Boolean
     val needsSetup: Boolean
     suspend fun exchange(request: String): String
-    fun applyReminders(plan: ReminderPlan)
+    suspend fun applyReminders(plan: ReminderPlan)
     fun testReminder()
     fun requestNotificationPermission()
     fun requestInitialNotificationPermission() = Unit
@@ -130,9 +132,10 @@ internal interface DiaryPlatform {
     suspend fun configureDropbox(file: LocalFile?)
 }
 
-internal suspend fun DiaryPlatform.call(action: String, vararg fields: Pair<String, Any?>): JsonElement {
-    val request = jsonObject("action" to action, "args" to jsonObject(*fields))
-    val envelope = diaryJson.parseToJsonElement(exchange(request.toString())).jsonObject
-    envelope.value("error").takeIf(String::isNotBlank)?.let { throw IllegalStateException(it) }
-    return envelope.getValue("data")
-}
+internal suspend fun DiaryPlatform.call(action: String, vararg fields: Pair<String, Any?>): JsonElement =
+    withContext(Dispatchers.Default) {
+        val request = jsonObject("action" to action, "args" to jsonObject(*fields))
+        val envelope = diaryJson.parseToJsonElement(exchange(request.toString())).jsonObject
+        envelope.value("error").takeIf(String::isNotBlank)?.let { throw IllegalStateException(it) }
+        envelope.getValue("data")
+    }

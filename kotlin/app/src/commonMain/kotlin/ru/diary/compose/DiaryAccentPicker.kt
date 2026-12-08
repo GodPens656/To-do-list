@@ -6,7 +6,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -43,7 +42,7 @@ internal fun DiaryAccentPicker(initial: String, dismiss: () -> Unit, save: (Stri
 
     val color = Color.hsv(hue, saturation, brightness)
     val colors = LocalDiaryColors.current
-    AlertDialog(
+    DiaryDialog(
         onDismissRequest = dismiss,
         title = { Text("Свой цвет") },
         text = {

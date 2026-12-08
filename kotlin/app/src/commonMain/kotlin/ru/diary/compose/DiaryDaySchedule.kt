@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -153,8 +152,8 @@ internal fun ScheduleHourDialog(
     LaunchedEffect(lastPage) { page = page.coerceAtMost(lastPage) }
     val first = page.coerceAtMost(lastPage) * HOUR_PAGE_SIZE
     val visible = events.drop(first).take(HOUR_PAGE_SIZE)
-    AlertDialog(
-        onDismissRequest = dismiss, containerColor = colors.surface,
+    DiaryDialog(
+        onDismissRequest = dismiss,
         title = { Text("$group · ${hourRange(hour.hour)} · ${day.legacyText().replace('-', '.')}") },
         text = {
             Column(Modifier.heightIn(max = 470.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -173,7 +172,7 @@ internal fun ScheduleHourDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = dismiss) { Text("Закрыть") } },
+        confirmButton = { DiaryAction("Закрыть", onClick = dismiss) },
     )
 }
 

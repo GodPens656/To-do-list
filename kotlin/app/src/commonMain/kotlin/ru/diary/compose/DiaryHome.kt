@@ -1,15 +1,20 @@
 package ru.diary.compose
 
+import androidx.compose.animation.core.animateRectAsState
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -18,24 +23,42 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 internal const val ALL_TASKS = "__all_tasks__"
-private const val ACTION_PANEL_SIZE_DIVISOR = 1.1f
-private val mobileActionHeight = 62.dp / ACTION_PANEL_SIZE_DIVISOR
+private val mobileActionHeight = 56.dp
+private const val mobileActionRadius = 24
 internal val taskSortOptions = listOf("disabled" to "Отключено",
     "priority_desc" to "По важности - по убыванию", "priority_asc" to "По важности - по возрастанию",
     "deadline_desc" to "По дедлайну - по убыванию", "deadline_asc" to "По дедлайну - по возрастанию",
@@ -64,33 +87,36 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
     val colors = LocalDiaryColors.current
     val mobile = controller.platform.mobile
     val groups = remember(state.groups) { listOf(Group(ALL_TASKS, "Все дела")) + state.visibleGroups() }
+    val groupsById = remember(state.groups) { state.groups.associateBy(Group::id) }
     val selected = controller.groupFor(state)
     val isNotes = selected.type == "notes"
     val activeFilter = controller.filterFor(state, selected)
     var search by rememberSaveable { mutableStateOf("") }
     var showSearch by rememberSaveable { mutableStateOf(false) }
-    val entries = remember(state.tasks, state.notes, selected.id) {
-        if (isNotes) state.notes[selected.id].orEmpty()
-        else state.tasks.filter { selected.id == ALL_TASKS || it.group == selected.id }
-    }
-    val order = remember(activeFilter) { taskComparator(activeFilter) }
-    val visible = remember(entries, search, isNotes, order, selected.splitByDates) {
-        val matched = if (search.isBlank()) entries else entries.filter { it.title.contains(search, ignoreCase = true) }
-        when {
-            isNotes -> matched
-            activeFilter != TaskFilter("disabled", "disabled") -> matched.sortedWith(order)
-            selected.splitByDates -> matched.groupBy { it.created }.toSortedDateGroups().flatten()
-            else -> matched
-        }
-    }
+    val selectedEntries = rememberHomeEntries(state, selected, activeFilter, search)
+    val entries = selectedEntries.entries
+    val visible = selectedEntries.visible
     val groupPosition = state.settings.value("group_panel_position", "top")
     val toolbarPosition = state.settings.value("action_panel_position", if (mobile) "bottom" else "left")
-    val sideToolbar = toolbarPosition == "left" || toolbarPosition == "right"
     val bottomOverlay = mobile && toolbarPosition == "bottom"
     val floatingAdd = bottomOverlay && colors.glass != "none"
+    val glassBackdrop = if (bottomOverlay && colors.glass == "liquid_glass_half") {
+        val radius = with(LocalDensity.current) { 9.dp.toPx() }
+        val blur = remember(radius) { BlurEffect(radius, radius, TileMode.Clamp) }
+        if (blur.isSupported()) rememberGraphicsLayer() to blur else null
+    } else null
+    val pageModifier = glassBackdrop?.first?.let { layer ->
+        Modifier.drawWithContent {
+            layer.record { this@drawWithContent.drawContent() }
+            drawLayer(layer)
+        }
+    } ?: Modifier
     val editorTitle = if (isNotes) "Добавить заметку" else "Добавить новое дело"
+    val searchLabel = if (isNotes) "Найти заметку" else "Найти дело"
+    val count = remember(entries, isNotes) { if (isNotes) 0 else entries.count(Entry::status) }
+    val filterApplied = activeFilter != TaskFilter("disabled", "disabled")
     fun select(id: String) {
-        if (id == selected.id) return
+        if (id == controller.activeGroup) return
         controller.activeGroup = id
         search = ""
         showSearch = false
@@ -114,107 +140,86 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
         if (!mobile) add(HomeAction("update", DiarySymbol.REFRESH, "Обновить", "Обновить дела") { controller.refresh() })
     }
 
-    val searchRow: @Composable () -> Unit = {
-        Row(if (mobile) Modifier.fillMaxWidth() else Modifier.widthIn(max = 340.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+    val searchRow: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (showSearch) {
-                DiaryField(search, { search = it }, if (isNotes) "Найти заметку…" else "Найти дело…",
-                    if (mobile) Modifier.weight(1f) else Modifier.width(220.dp), leading = DiarySymbol.SEARCH, autofocus = true)
-                SymbolButton(DiarySymbol.CLOSE, "Закрыть поиск", size = 44.dp, radius = 22.dp) {
+                DiaryField(search, { search = it }, "$searchLabel…", Modifier.weight(1f),
+                    leading = DiarySymbol.SEARCH, autofocus = true)
+                SymbolButton(DiarySymbol.CLOSE, "Закрыть поиск", size = 48.dp) {
                     search = ""
                     showSearch = false
                 }
             } else {
-                DiaryAction("Поиск", if (mobile) Modifier.weight(1f) else Modifier.width(117.dp),
-                    icon = DiarySymbol.SEARCH, minHeight = if (mobile) 44.dp else 34.dp) { showSearch = true }
+                DiaryAction(searchLabel, Modifier.weight(1f), icon = DiarySymbol.SEARCH, minHeight = 48.dp,
+                    contentAlignment = Alignment.Start) { showSearch = true }
             }
-            if (!isNotes) SymbolButton(DiarySymbol.FILTER_ALT, "Фильтр дел", size = 44.dp, radius = 22.dp) {
-                controller.open("filter")
+            if (!isNotes) {
+                SymbolButton(DiarySymbol.FILTER_ALT, "Фильтр дел",
+                    Modifier.semantics { if (filterApplied) stateDescription = "Фильтр активен" },
+                    size = 48.dp, fill = if (filterApplied) colors.primary else colors.button,
+                    tint = if (filterApplied) colors.onPrimary else colors.text) { controller.open("filter") }
             }
         }
     }
     val tabs: @Composable () -> Unit = {
         GroupTabBar(groups, selected, mobile, ::select, controller)
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp)
-        .padding(vertical = if (mobile) 0.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val gutter = if (mobile) 12.dp else 20.dp
+    Column(Modifier.fillMaxSize().padding(horizontal = gutter)
+        .padding(vertical = if (mobile) 0.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (groupPosition == "top") tabs()
-        if (toolbarPosition == "top") ActionBar(actions, controller, false, search = searchRow.takeIf { !mobile })
-        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (toolbarPosition == "top") ActionBar(actions, controller, false)
+        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gutter)) {
             if (toolbarPosition == "left") ActionBar(actions, controller, true)
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                TaskOverview(selected, entries, visible.size, search.isNotBlank(), mobile)
-                if (!mobile && sideToolbar) {
-                    Spacer(Modifier.height(8.dp))
-                    searchRow()
-                }
-                val swipe = if (!mobile) Modifier else Modifier.pointerInput(groups, selected.id) {
-                    var dx = 0f
-                    detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
-                        if (abs(dx) >= 48.dp.toPx()) {
-                            groups.getOrNull(groups.indexOf(selected) + if (dx < 0f) 1 else -1)?.let { select(it.id) }
-                        }
-                    }) { change, amount -> change.consume(); dx += amount }
-                }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    key(selected.id) {
-                        LazyColumn(Modifier.fillMaxSize().then(swipe),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(
-                                top = if (mobile) 10.dp else 16.dp,
-                                bottom = when {
-                                    floatingAdd -> 200.dp / ACTION_PANEL_SIZE_DIVISOR
-                                    bottomOverlay -> 104.dp / ACTION_PANEL_SIZE_DIVISOR
-                                    else -> 10.dp
-                                },
-                            )) {
-                            if (mobile) item("search") { searchRow() }
-                            itemsIndexed(visible, key = { _, entry -> entry.id }) { index, entry ->
-                                val previous = visible.getOrNull(index - 1)
-                                if (selected.splitByDates && previous != null && previous.created != entry.created &&
-                                    activeFilter == TaskFilter("disabled", "disabled")) {
-                                    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(1.dp).background(colors.softBorder))
+                HomeGroupPager(groups, selected.id, ::select, pageModifier = pageModifier,
+                    header = {
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            if (maxWidth >= 560.dp) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                                    Box(Modifier.weight(1f)) {
+                                        TaskOverview(selected, entries.size, count, visible.size, search.isNotBlank(), mobile)
+                                    }
+                                    searchRow(Modifier.width(288.dp))
                                 }
-                                val memberGroup = state.groups.firstOrNull { it.id == entry.group }
-                                EntryCard(controller, entry, if (isNotes) "notes" else "tasks",
-                                    state.settings.flag("dialog_animations", true),
-                                    sourceGroup = memberGroup?.name?.takeIf { selected.id == ALL_TASKS && memberGroup.id != "default" },
-                                    showCreatedDate = if (selected.id == ALL_TASKS) memberGroup?.showCreatedDate ?: true else selected.showCreatedDate,
-                                    onReorder = { distance ->
-                                        val sameBucket = visible.filter {
-                                            order.compare(it, entry) == 0 &&
-                                                (!selected.splitByDates || activeFilter != TaskFilter("disabled", "disabled") || it.created == entry.created)
-                                        }
-                                        val ids = reordered(sameBucket.map(Entry::id), entry.id, distance)
-                                        if (ids != null) controller.perform("reorder",
-                                            "section" to if (isNotes) "notes" else "tasks",
-                                            "group" to selected.id.takeUnless { it == ALL_TASKS }, "ids" to ids)
-                                    })
-                            }
-                            if (visible.isEmpty()) item("empty") { EmptyEntries(isNotes, search.isNotBlank()) }
-                        }
-                    }
-                    if (bottomOverlay) {
-                        if (floatingAdd) {
-                            Box(Modifier.align(Alignment.BottomEnd)
-                                .padding(end = 16.dp, bottom = 106.dp / ACTION_PANEL_SIZE_DIVISOR)
-                                .size(mobileActionHeight)
-                                .clip(RoundedCornerShape(14.dp / ACTION_PANEL_SIZE_DIVISOR)).background(colors.primary)
-                                .clickable(role = Role.Button, onClick = ::addEntry)
-                                .semantics { contentDescription = editorTitle }, contentAlignment = Alignment.Center) {
-                                DiaryGlyph("plusS", DiarySymbol.ADD_CIRCLE_OUTLINE, 32.dp, colors.onPrimary)
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    TaskOverview(selected, entries.size, count, visible.size, search.isNotBlank(), mobile)
+                                    searchRow(Modifier.fillMaxWidth())
+                                }
                             }
                         }
-                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                            .padding(horizontal = if (floatingAdd) 10.dp else 0.dp, vertical = if (floatingAdd) 10.dp else 0.dp)) {
-                            ActionBar(actions, controller, false)
+                    },
+                    overlay = {
+                        if (bottomOverlay) {
+                            if (floatingAdd) {
+                                SymbolButton(DiarySymbol.ADD, editorTitle,
+                                    Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 84.dp),
+                                    asset = "plusS", size = 56.dp, iconSize = 26.dp, radius = 16.dp,
+                                    fill = colors.primary, tint = colors.onPrimary, click = ::addEntry)
+                            }
+                            MobileActionDock(actions, controller, glassBackdrop, Modifier.align(Alignment.BottomCenter))
+                        }
+                    }) { group ->
+                    val active = group.id == selected.id
+                    val data = if (active) selectedEntries else rememberHomeEntries(state, group, controller.filterFor(state, group), "")
+                    val searched = active && search.isNotBlank()
+                    HomeEntryList(controller, group, groupsById, data, searched, active,
+                        PaddingValues(top = if (mobile) 12.dp else 20.dp, bottom = when {
+                            floatingAdd -> 160.dp
+                            bottomOverlay -> 88.dp
+                            else -> 12.dp
+                        })) {
+                        EmptyEntries(group.type == "notes", searched) {
+                            if (searched) search = "" else if (active) addEntry()
                         }
                     }
                 }
             }
             if (toolbarPosition == "right") ActionBar(actions, controller, true)
         }
-        if (toolbarPosition == "bottom" && !bottomOverlay) ActionBar(actions, controller, false, search = searchRow)
+        if (toolbarPosition == "bottom" && !bottomOverlay) ActionBar(actions, controller, false)
         if (groupPosition == "bottom") tabs()
         if (mobile && colors.outlined) Spacer(Modifier.height(20.dp))
     }
@@ -224,54 +229,83 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
 @Composable
 private fun GroupTabBar(groups: List<Group>, selected: Group, mobile: Boolean, select: (String) -> Unit, controller: DiaryController) {
     val colors = LocalDiaryColors.current
-    Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        SymbolButton(DiarySymbol.TUNE, "Управление вкладками", size = 32.dp, iconSize = 20.dp, fill = Color.Transparent) {
-            controller.open("groups")
-        }
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+    val motion = LocalDiaryMotion.current
+    val buttonSize = if (mobile) 48.dp else 40.dp
+    val labelHeight = MaterialTheme.typography.labelLarge.lineHeight
+    val lensHeight = with(LocalDensity.current) { (labelHeight.toDp() + 14.dp).toPx() }
+    val tabBounds = remember { mutableStateMapOf<String, Rect>() }
+    var firstBounds by remember { mutableStateOf<Rect?>(null) }
+    val lens = firstBounds?.let { initial ->
+        animateRectAsState(tabBounds[selected.id] ?: initial,
+            if (motion) tween(250, easing = LinearOutSlowInEasing) else snap(), label = "Активная группа")
+    }
+    Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (group in groups) {
-                val active = group.id == selected.id
-                val ink = if (active) colors.onPrimary else colors.muted
-                val requester = remember(group.id) { BringIntoViewRequester() }
-                LaunchedEffect(active) { if (active) requester.bringIntoView() }
-                val drag = if (group.id == ALL_TASKS) Modifier else Modifier.pointerInput(groups) {
-                    var dx = 0f
-                    detectDragGesturesAfterLongPress(onDragStart = { dx = 0f }, onDragEnd = {
-                        val ids = reordered(groups.drop(1).map(Group::id), group.id, dragSteps(dx, 66.dp.toPx(), 26.dp.toPx()))
-                        if (ids != null) controller.perform("reorder", "section" to "groups", "group" to null, "ids" to ids)
-                    }) { change, amount -> change.consume(); dx += amount.x }
+            SymbolButton(DiarySymbol.TUNE, "Управление вкладками", size = buttonSize, iconSize = 20.dp, fill = Color.Transparent) {
+                controller.open("groups")
+            }
+            Row(Modifier.weight(1f, fill = mobile).horizontalScroll(rememberScrollState()).selectableGroup().drawBehind {
+                lens?.value?.let { bounds ->
+                    drawRoundRect(colors.accent, bounds.topLeft, bounds.size, CornerRadius(bounds.height / 2f))
                 }
-                val label = group.name.let { if (it.length <= 24) it else it.take(23) + "…" }
-                var menu by remember(group.id) { mutableStateOf(false) }
-                val context = if (mobile || group.id == ALL_TASKS) Modifier else Modifier.pointerInput(group.id) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                menu = true
-                                event.changes.forEach { it.consume() }
+            },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (group in groups) key(group.id) {
+                    val active = group.id == selected.id
+                    val center = tabBounds[group.id]?.center
+                    val covered = if (center != null && lens != null) lens.value.contains(center) else active
+                    val ink = if (covered) colors.onAccent else colors.muted
+                    val requester = remember { BringIntoViewRequester() }
+                    LaunchedEffect(active) { if (active) requester.bringIntoView() }
+                    val drag = if (group.id == ALL_TASKS) Modifier else Modifier.pointerInput(groups) {
+                        var dx = 0f
+                        detectDragGesturesAfterLongPress(onDragStart = { dx = 0f }, onDragEnd = {
+                            val ids = reordered(groups.drop(1).map(Group::id), group.id, dragSteps(dx, 66.dp.toPx(), 26.dp.toPx()))
+                            if (ids != null) controller.perform("reorder", "section" to "groups", "group" to null, "ids" to ids)
+                        }) { change, amount -> change.consume(); dx += amount.x }
+                    }
+                    var menu by remember { mutableStateOf(false) }
+                    val context = if (mobile || group.id == ALL_TASKS) Modifier else Modifier.pointerInput(group.id) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                    menu = true
+                                    event.changes.forEach { it.consume() }
+                                }
                             }
                         }
                     }
-                }
-                Box {
-                    Row(drag.then(context).bringIntoViewRequester(requester).height(32.dp).clip(CircleShape)
-                        .background(if (active) colors.accent else Color.Transparent)
-                        .clickable(role = Role.Tab) { select(group.id) }.padding(horizontal = 9.dp),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        MaterialGlyph(if (group.type == "notes") DiarySymbol.NOTES else DiarySymbol.CHECKLIST, 18.dp, ink)
-                        Text(label, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                        if (group.isShared) MaterialGlyph(DiarySymbol.LINK, 16.dp, ink)
+                    DisposableEffect(group.id) { onDispose { tabBounds.remove(group.id) } }
+                    Box(Modifier.onPlaced { coordinates ->
+                        val offset = coordinates.positionInParent()
+                        val height = minOf(coordinates.size.height.toFloat(), lensHeight)
+                        val top = offset.y + (coordinates.size.height - height) / 2f
+                        val bounds = Rect(Offset(offset.x, top), Size(coordinates.size.width.toFloat(), height))
+                        tabBounds[group.id] = bounds
+                        if (active && firstBounds == null) firstBounds = bounds
+                    }) {
+                        Box(drag.then(context).bringIntoViewRequester(requester).heightIn(min = buttonSize)
+                            .clip(CircleShape).selectable(active, role = Role.Tab) { select(group.id) },
+                            contentAlignment = Alignment.Center) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                MaterialGlyph(if (group.type == "notes") DiarySymbol.NOTES else DiarySymbol.CHECKLIST, 16.dp, ink)
+                                Text(group.name, Modifier.widthIn(max = 164.dp), color = ink, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                                if (group.isShared) MaterialGlyph(DiarySymbol.LINK, 14.dp, ink)
+                            }
+                        }
+                        if (!mobile && group.id != ALL_TASKS) GroupActionsMenu(controller, group, menu) { menu = false }
                     }
-                    if (!mobile && group.id != ALL_TASKS) GroupActionsMenu(controller, group, menu) { menu = false }
                 }
             }
-            SymbolButton(DiarySymbol.ADD, "Новая группа", size = 32.dp, iconSize = 20.dp, fill = Color.Transparent) {
+            SymbolButton(DiarySymbol.ADD, "Новая группа", size = buttonSize, iconSize = 20.dp, fill = Color.Transparent) {
                 controller.open("group_new")
             }
         }
+        HorizontalDivider(Modifier.padding(top = 4.dp), color = colors.softBorder)
     }
 }
 
@@ -281,38 +315,48 @@ private data class HomeAction(
 )
 
 @Composable
-private fun ActionBar(actions: List<HomeAction>, controller: DiaryController, vertical: Boolean, search: (@Composable () -> Unit)? = null) {
+private fun MobileActionDock(
+    actions: List<HomeAction>, controller: DiaryController, backdrop: Pair<GraphicsLayer, BlurEffect>?, modifier: Modifier,
+) {
     val colors = LocalDiaryColors.current
-    val labelled = controller.platform.mobile
-    val rounded = colors.glass != "none" || labelled
-    val radius = ((if (labelled) 40 else if (rounded) 50 else 20) / ACTION_PANEL_SIZE_DIVISOR).roundToInt()
-    if (vertical) {
-        Column(Modifier.width(95.dp / ACTION_PANEL_SIZE_DIVISOR).fillMaxHeight().diaryPanel(radius, toolbar = true)
-            .verticalScroll(rememberScrollState()).padding(horizontal = 8.dp / ACTION_PANEL_SIZE_DIVISOR,
-                vertical = (if (rounded) 25.dp else 8.dp) / ACTION_PANEL_SIZE_DIVISOR),
-            verticalArrangement = Arrangement.spacedBy(10.dp / ACTION_PANEL_SIZE_DIVISOR),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            actions.forEach { ActionBarButton(it, labelled) }
-            if (controller.busy) DiaryBusyIndicator()
+    var dockOffset by remember { mutableStateOf(Offset.Zero) }
+    val trackDock = if (backdrop == null) Modifier else Modifier.onPlaced { dockOffset = it.positionInParent() }
+    Box(modifier.fillMaxWidth().then(trackDock).padding(bottom = 8.dp)) {
+        backdrop?.let { (layer, blur) ->
+            Box(Modifier.matchParentSize().clip(RoundedCornerShape(mobileActionRadius.dp))
+                .background(colors.background.copy(alpha = .82f))
+                .graphicsLayer { renderEffect = blur }
+                .drawBehind { translate(-dockOffset.x, -dockOffset.y) { drawLayer(layer) } })
         }
-    } else {
-        Column(Modifier.fillMaxWidth().diaryPanel(radius, toolbar = true)
-            .padding((if (labelled) 6.dp else 8.dp) / ACTION_PANEL_SIZE_DIVISOR)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy((if (labelled) 2.dp else 10.dp) / ACTION_PANEL_SIZE_DIVISOR)) {
-                actions.forEach { action -> ActionBarButton(action, labelled, if (labelled) Modifier.weight(1f) else Modifier) }
-                search?.invoke()
-                if (!labelled && controller.busy) DiaryBusyIndicator()
-            }
-            if (labelled && controller.busy) androidx.compose.material3.LinearProgressIndicator(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(4.dp), color = colors.accent, trackColor = colors.progressTrack)
-        }
+        ActionBar(actions, controller, false)
     }
 }
 
 @Composable
-private fun DiaryBusyIndicator() {
-    androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = LocalDiaryColors.current.text)
+private fun ActionBar(actions: List<HomeAction>, controller: DiaryController, vertical: Boolean) {
+    val colors = LocalDiaryColors.current
+    val mobile = controller.platform.mobile
+    if (vertical) {
+        Column(Modifier.width(88.dp).fillMaxHeight().diaryPanel(18, toolbar = true)
+            .verticalScroll(rememberScrollState()).padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            actions.forEach { ActionBarButton(it, labelled = true, Modifier.fillMaxWidth()) }
+            if (controller.busy) LoadingRing()
+        }
+    } else {
+        Column(Modifier.fillMaxWidth().diaryPanel(if (mobile) mobileActionRadius else 16, toolbar = true).padding(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                actions.forEach { action ->
+                    ActionBarButton(action, mobile, if (mobile) Modifier.weight(1f) else Modifier)
+                }
+                if (!mobile && controller.busy) LoadingRing()
+            }
+            if (mobile && controller.busy) {
+                androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(3.dp),
+                    color = colors.accent, trackColor = colors.progressTrack)
+            }
+        }
+    }
 }
 
 @Composable
@@ -320,59 +364,67 @@ private fun ActionBarButton(action: HomeAction, labelled: Boolean, modifier: Mod
     val colors = LocalDiaryColors.current
     if (!labelled) {
         SymbolButton(action.symbol, action.description, modifier, asset = action.asset,
-            size = 60.dp / ACTION_PANEL_SIZE_DIVISOR, iconSize = 40.dp,
-            radius = 15.dp / ACTION_PANEL_SIZE_DIVISOR, fill = if (action.primary) colors.primary else colors.button,
-            tint = if (action.primary) colors.onPrimary else colors.buttonText, enabled = action.enabled, click = action.click)
+            size = 44.dp, iconSize = 24.dp, radius = 12.dp, fill = if (action.primary) colors.primary else Color.Transparent,
+            tint = if (action.primary) colors.onPrimary else colors.text, enabled = action.enabled, click = action.click)
         return
     }
-    Column(modifier.height(mobileActionHeight).clip(RoundedCornerShape(30.dp / ACTION_PANEL_SIZE_DIVISOR))
+    val ink = if (action.primary) colors.onPrimary else colors.text
+    Column(modifier.heightIn(min = mobileActionHeight).clip(RoundedCornerShape(14.dp))
+        .background(if (action.primary) colors.primary else Color.Transparent)
         .alpha(if (action.enabled) 1f else .38f)
         .clickable(enabled = action.enabled, role = Role.Button, onClick = action.click)
-        .semantics { contentDescription = action.description },
+        .semantics { contentDescription = action.description }.padding(horizontal = 2.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp / ACTION_PANEL_SIZE_DIVISOR, Alignment.CenterVertically)) {
-        if (action.asset == null) MaterialGlyph(action.symbol, 32.dp) else DiaryGlyph(action.asset, action.symbol, 32.dp)
-        Text(action.label, color = colors.text, style = MaterialTheme.typography.labelSmall,
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+        if (action.asset == null) MaterialGlyph(action.symbol, 24.dp, ink) else DiaryGlyph(action.asset, action.symbol, 24.dp, ink)
+        Text(action.label, color = ink, style = MaterialTheme.typography.labelSmall,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun TaskOverview(group: Group, entries: List<Entry>, shown: Int, searched: Boolean, mobile: Boolean) {
+private fun TaskOverview(group: Group, total: Int, complete: Int, shown: Int, searched: Boolean, mobile: Boolean) {
     if (!group.showTitle && !group.showCompletionCounter && !searched) return
     val colors = LocalDiaryColors.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (group.showTitle) Text(group.name, fontSize = (if (mobile) 24 else 28).sp, lineHeight = (if (mobile) 29 else 34).sp,
-            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (group.type == "notes" && (group.showCompletionCounter || searched)) {
-            Text(if (searched) "Найдено: $shown из ${entries.size}" else if (entries.isEmpty()) "Сохраните первую заметку"
-                else "Заметок: ${entries.size}", color = colors.muted, fontSize = 13.sp)
-        } else if (group.showCompletionCounter) {
-            val complete = entries.count(Entry::status)
-            Text(if (entries.isEmpty()) "Всё начинается с первого дела" else
-                "Выполнено $complete из ${entries.size}  ·  Осталось ${entries.size - complete}",
-                color = colors.muted, fontSize = 13.sp)
-            if (entries.isNotEmpty()) {
-                val fraction = complete.toFloat() / entries.size
-                Row(Modifier.fillMaxWidth().height(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (fraction > 0) Box(Modifier.weight(fraction).fillMaxHeight().background(colors.accent, CircleShape))
-                    if (fraction < 1) Box(Modifier.weight(1f - fraction).fillMaxHeight().background(colors.progressTrack, CircleShape))
-                }
-            }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (group.showTitle) {
+            Text(group.name, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold,
+                style = if (mobile) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        val summary = when {
+            searched -> "Найдено $shown из $total"
+            !group.showCompletionCounter || total == 0 -> null
+            group.type == "notes" -> "Заметок: $total"
+            else -> "Выполнено $complete из $total  ·  Осталось ${total - complete}"
+        }
+        if (summary != null) Text(summary, color = colors.muted, style = MaterialTheme.typography.bodySmall)
+        if (!searched && group.showCompletionCounter && group.type != "notes" && total > 0) key(group.id) {
+            val target = complete.toFloat() / total
+            val progress by animateFloatAsState(target, if (LocalDiaryMotion.current) tween(250) else snap(), label = "Прогресс дел")
+            Box(Modifier.widthIn(max = 320.dp).fillMaxWidth().height(5.dp).clip(CircleShape)
+                .background(colors.progressTrack).drawBehind {
+                    val width = size.width * progress
+                    if (width > 0f) drawRoundRect(colors.accent, size = Size(width, size.height),
+                        cornerRadius = CornerRadius(size.height / 2))
+                }.semantics { progressBarRangeInfo = ProgressBarRangeInfo(target, 0f..1f) })
         }
     }
 }
 
 @Composable
-private fun EmptyEntries(notes: Boolean, searched: Boolean) {
+private fun EmptyEntries(notes: Boolean, searched: Boolean, action: () -> Unit) {
     val colors = LocalDiaryColors.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 40.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        MaterialGlyph(if (notes) DiarySymbol.NOTES else DiarySymbol.CHECKLIST, 40.dp, colors.muted)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val icon = if (searched) DiarySymbol.SEARCH else if (notes) DiarySymbol.NOTES else DiarySymbol.CHECKLIST
+        Box(Modifier.size(52.dp).background(colors.categoryBackground, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+            MaterialGlyph(icon, 24.dp, colors.categoryIcon)
+        }
         Text(if (searched) "Ничего не найдено" else if (notes) "Здесь пока нет заметок" else "Здесь пока нет дел",
-            fontSize = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        if (!notes && !searched) Text("Добавьте первое дело — начните с самого простого.", textAlign = TextAlign.Center, color = colors.muted)
+            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        DiaryAction(if (searched) "Очистить поиск" else if (notes) "Добавить заметку" else "Добавить дело",
+            icon = if (searched) null else DiarySymbol.ADD, primary = !searched, minHeight = 48.dp, onClick = action)
     }
 }
 
@@ -387,7 +439,7 @@ internal fun reordered(ids: List<String>, id: String, distance: Int): List<Strin
     return ids.toMutableList().apply { removeAt(from); add(to, id) }
 }
 
-private fun Map<String, List<Entry>>.toSortedDateGroups(): List<List<Entry>> =
+internal fun Map<String, List<Entry>>.toSortedDateGroups(): List<List<Entry>> =
     entries.sortedWith(compareByDescending { legacyDate(it.key) }).map { it.value }
 
 internal fun taskComparator(filter: TaskFilter): Comparator<Entry> {

@@ -14,7 +14,7 @@ from .validation import should_collapse_task, text_length_error
 from .security import hash_password, verify_password
 from .schedule import build_schedule, normalize_weekdays
 from .cloud import Cloud
-from .storage import save_data, empty_data, ensure_split_storage, load_all_sections, save_all_sections
+from .storage import STORAGE_LOCK, save_data, empty_data, ensure_split_storage, load_all_sections, save_all_sections
 from .json_migration import migrate_legacy_storage
 from .crypto import (
     encrypt_file_if_plaintext,
@@ -786,13 +786,6 @@ class Backend2:
         task_id = parts[3] if len(parts) >= 4 and parts[3] else None
         return parts[0], parts[1], group_id, task_id
 
-    def _days_since(self, last_date_str):
-        try:
-            last = datetime.strptime(last_date_str, '%d-%m-%Y').date()
-        except (ValueError, TypeError):
-            return None
-        return (local_today(self.web, self.page) - last).days
-
     def _generated_deadline(self, item, generated_date):
         """Возвращает дату дедлайна для создаваемого из шаблона дела."""
         try:
@@ -805,9 +798,8 @@ class Backend2:
         ordinal = generated_date.toordinal() + days
         return date.fromordinal(ordinal).strftime("%d-%m-%Y") if ordinal <= date.max.toordinal() else ""
 
-    def _is_repeat_due(self, repeat_type, repeat_value, last_date_str):
+    def _is_repeat_due(self, repeat_type, repeat_value, last_date_str, today):
         """Определяет, нужно ли сегодня добавить повторяющееся дело"""
-        today = local_today(self.web, self.page)
         today_str = today.strftime('%d-%m-%Y')
         if last_date_str == today_str:
             return False  # уже добавляли сегодня
@@ -823,18 +815,69 @@ class Backend2:
             except (ValueError, AttributeError):
                 return False
         else:
-            days_passed = self._days_since(last_date_str)
-            return days_passed is None or days_passed >= repeat_value
+            last_date = self._normalize_postponed_date(last_date_str)
+            return last_date is None or (today - last_date).days >= repeat_value
+
+    def _load_schedule_templates(self, section):
+        data = self._load()
+        legacy = [item for item in data[section] if isinstance(item, dict) and not item.get("id")
+                  and not (section == "repeat_tasks" and item.get("disabled", False))]
+        for item in legacy:
+            item["id"] = uuid.uuid4().hex
+        if legacy:
+            # Keep the origin stable if saving the task succeeds and saving the template fails.
+            self._save(data, undoable=False)
+            data = self._load()
+        return data
+
+    def _scheduled_task_metadata(self, item, today, kind, occurrence_date):
+        return {
+            "created_date": item.get("created_date") or today.strftime('%d-%m-%Y'),
+            "collapse": bool(item.get("collapse", False)),
+            "reminder": bool(item.get("reminder", False)),
+            "deadline": self._generated_deadline(item, today),
+            "deadline_days": item.get("deadline_days") or "",
+            "priority": item.get("priority") or "Неважно",
+            "info_type": item.get("info_type") or "created_date",
+            "execution_start": item.get("execution_start") or "",
+            "execution_end": item.get("execution_end") or "",
+            "attachments": deepcopy(item.get("attachments") or []),
+            "schedule_origin": {"kind": kind, "date": occurrence_date, "template_id": item["id"]},
+        }
+
+    def _save_scheduled_tasks(self, data, tasks, today):
+        # Native storage writes tasks before templates. Use the origin to finish a retry
+        # if the task was written and the template still appears due.
+        def origin_key(origin):
+            return tuple(str(origin.get(field, "")) for field in ("kind", "template_id", "date"))
+
+        origins = {origin_key(origin) for task in data["tasks"]
+                   if isinstance(origin := task.get("schedule_origin"), dict)}
+        for name, group_id, metadata in tasks:
+            origin = origin_key(metadata["schedule_origin"])
+            if origin in origins:
+                continue
+            fields = dict(metadata, created_date=today.strftime('%d-%m-%Y'))
+            fields.pop("deadline_days")
+            data["tasks"].append(self.back._new_task_record(name, group_id, is_repeat=True, **fields))
+            origins.add(origin)
+        self._save(data, undoable=False)
 
     def check_repeat_tasks(self):
-        itog = []
-        today = local_today(self.web, self.page)
+        """Сохраняет наступившие повторы и обновляет даты в шаблонах."""
+        with (self.store.data_lock() if self.web else STORAGE_LOCK):
+            today = local_today(self.web, self.page)
+            data = self._load_schedule_templates("repeat_tasks")
+            tasks = self._due_repeat_tasks(data, today)
+            self._save_scheduled_tasks(data, tasks, today)
+        self.cloud.alg_for_redact()
+        return tasks, today.strftime('%d-%m-%Y')
+
+    def _due_repeat_tasks(self, data, today):
+        tasks = []
         today_str = today.strftime('%d-%m-%Y')
-        data = self._load()
         for item in data["repeat_tasks"]:
-            if not isinstance(item, dict):
-                continue
-            if item.get("disabled", False):
+            if not isinstance(item, dict) or item.get("disabled", False):
                 continue
             repeat_type, repeat_value = self._normalize_repeat_rule(item.get("repeat_type", "day"), item.get("repeat_value", 1))
             last_date = item.get("last_date", "")
@@ -842,28 +885,12 @@ class Backend2:
             item["repeat_type"] = repeat_type
             item["repeat_value"] = repeat_value
             item["group"] = group_id
-            if not item.get("id"):
-                item["id"] = uuid.uuid4().hex
-            if self._is_repeat_due(repeat_type, repeat_value, last_date):
-                metadata = {
-                    "created_date": item.get("created_date") or today_str,
-                    "collapse": bool(item.get("collapse", False)),
-                    "reminder": bool(item.get("reminder", False)),
-                    "deadline": self._generated_deadline(item, today),
-                    "deadline_days": item.get("deadline_days") or "",
-                    "priority": item.get("priority") or "Неважно",
-                    "info_type": item.get("info_type") or "created_date",
-                    "execution_start": item.get("execution_start") or "",
-                    "execution_end": item.get("execution_end") or "",
-                    "attachments": deepcopy(item.get("attachments") or []),
-                    "schedule_origin": {"kind": "repeat", "date": today_str, "template_id": item["id"]},
-                }
-                itog.append((str(item.get("name", "")).replace('{N}', '\n'), group_id, metadata))
+            name = str(item.get("name", "")).replace('{N}', '\n')
+            if name.strip() and not text_length_error(name) and self._is_repeat_due(repeat_type, repeat_value, last_date, today):
+                metadata = self._scheduled_task_metadata(item, today, "repeat", today_str)
+                tasks.append((name, group_id, metadata))
                 item["last_date"] = today_str
-
-        self._save(data, undoable=False)
-        self.cloud.alg_for_redact()
-        return itog, today_str
+        return tasks
 
     def read_schedule(self, start, end, group_id=None, *, today=None):
         """Read a calendar snapshot; viewing it never generates real tasks."""
@@ -1062,44 +1089,32 @@ class Backend2:
         return found
 
     def check_postponed_tasks(self):
+        """Сохраняет наступившие отложенные дела в основном списке."""
+        with (self.store.data_lock() if self.web else STORAGE_LOCK):
+            today = local_today(self.web, self.page)
+            data = self._load_schedule_templates("postponed")
+            tasks = self._due_postponed_tasks(data, today)
+            self._save_scheduled_tasks(data, ((name, group, meta) for name, _, group, meta in tasks), today)
+        self.cloud.alg_for_redact()
+        return tasks
+
+    def _due_postponed_tasks(self, data, today):
         ready_tasks = []
-        today = local_today(self.web, self.page)
-        data = self._load()
         remaining = []
         for item in data["postponed"]:
             if not isinstance(item, dict):
                 continue
-            name = str(item.get("name", ""))
+            name = str(item.get("name", "")).replace('{N}', '\n')
             if not name.strip():
                 continue
             planned_date = item.get("date", "")
             parsed_date = self._normalize_postponed_date(planned_date)
-            if parsed_date is None:
+            if parsed_date is None or parsed_date > today or text_length_error(name):
                 remaining.append(item)
                 continue
-            if parsed_date <= today:
-                metadata = {
-                    "created_date": item.get("created_date") or today.strftime('%d-%m-%Y'),
-                    "collapse": bool(item.get("collapse", False)),
-                    "reminder": bool(item.get("reminder", False)),
-                    "deadline": self._generated_deadline(item, today),
-                    "deadline_days": item.get("deadline_days") or "",
-                    "priority": item.get("priority") or "Неважно",
-                    "info_type": item.get("info_type") or "created_date",
-                    "execution_start": item.get("execution_start") or "",
-                    "execution_end": item.get("execution_end") or "",
-                    "attachments": deepcopy(item.get("attachments") or []),
-                    "schedule_origin": {
-                        "kind": "postponed", "date": parsed_date.strftime("%d-%m-%Y"),
-                        "template_id": item.get("id", ""),
-                    },
-                }
-                ready_tasks.append((name.replace('{N}', '\n'), planned_date, item.get("group", "default") or "default", metadata))
-            else:
-                remaining.append(item)
+            metadata = self._scheduled_task_metadata(item, today, "postponed", parsed_date.strftime("%d-%m-%Y"))
+            ready_tasks.append((name, planned_date, item.get("group") or "default", metadata))
         data["postponed"] = remaining
-        self._save(data, undoable=False)
-        self.cloud.alg_for_redact()
         return ready_tasks
 
     def _accounts_read(self):

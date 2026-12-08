@@ -8,7 +8,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,7 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import kotlin.math.abs
@@ -115,10 +116,9 @@ private fun AttachmentIcon(symbol: DiarySymbol, label: String, click: () -> Unit
 private fun PhotoDialog(title: String, width: androidx.compose.ui.unit.Dp, dismiss: () -> Unit,
                         modal: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val colors = LocalDiaryColors.current
-    val shape = RoundedCornerShape(24.dp)
     Dialog(dismiss, properties = DialogProperties(dismissOnClickOutside = !modal, usePlatformDefaultWidth = false)) {
-        Column(Modifier.padding(16.dp).width(width).clip(shape).background(colors.dialog)
-            .border(.5.dp, colors.border, shape).verticalScroll(rememberScrollState()).padding(16.dp),
+        Column(Modifier.padding(16.dp).width(width).clip(DiaryDialogShape).background(colors.dialog)
+            .border(1.dp, colors.softBorder, DiaryDialogShape).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold)
@@ -131,10 +131,11 @@ private fun PhotoDialog(title: String, width: androidx.compose.ui.unit.Dp, dismi
 internal fun ImagePreviewDialog(controller: DiaryController, preview: AttachmentPreview) {
     val colors = LocalDiaryColors.current
     val close = { controller.image = null }
-    val image by loadImage(controller.platform, preview.file)
     var turns by remember(preview) { mutableIntStateOf(0) }
     var view by remember(preview) { mutableStateOf(ImageViewport()) }
     var viewportSize by remember(preview) { mutableStateOf(IntSize.Zero) }
+    val decodeBounds = if (turns % 2 == 0) viewportSize else IntSize(viewportSize.height, viewportSize.width)
+    val image by loadImage(controller.platform, preview.file, decodeBounds)
     var copied by remember(preview) { mutableStateOf(false) }
     fun zoomBy(multiplier: Float, focus: Offset = Offset(viewportSize.width / 2f, viewportSize.height / 2f), pan: Offset = Offset.Zero) {
         val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
@@ -321,15 +322,24 @@ internal fun CropPhotoCanvas(bitmap: ImageBitmap, edit: PhotoEdit, modifier: Mod
     }
 }
 
+private val attachmentDecoders = Dispatchers.Default.limitedParallelism(2)
+
 @Composable
-private fun loadImage(platform: DiaryPlatform, file: LocalFile): State<Result<ImageBitmap>?> =
-    produceState<Result<ImageBitmap>?>(null, platform, file) {
-        value = try {
-            Result.success(platform.readFile(file).decodeToImageBitmap())
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Result.failure(failure)
+private fun loadImage(platform: DiaryPlatform, file: LocalFile, bounds: IntSize? = null): State<Result<ImageBitmap>?> =
+    key(platform, file) {
+        produceState<Result<ImageBitmap>?>(null, bounds) {
+            if (bounds != null && (bounds.width <= 0 || bounds.height <= 0)) return@produceState
+            value = try {
+                val data = platform.readFile(file)
+                val bitmap = withContext(attachmentDecoders) {
+                    if (bounds == null) data.decodeToImageBitmap() else decodePreviewImage(data, bounds)
+                }
+                Result.success(bitmap)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Result.failure(failure)
+            }
         }
     }
 

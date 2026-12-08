@@ -2,12 +2,13 @@ package ru.diary.compose
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -17,10 +18,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -47,50 +48,53 @@ import kotlin.time.Clock
 @Composable
 internal fun EntryCard(
     controller: DiaryController, entry: Entry, section: String, animate: Boolean,
-    sourceGroup: String? = null, showCreatedDate: Boolean = true, onReorder: ((Int) -> Unit)? = null,
+    sourceGroup: String? = null, showCreatedDate: Boolean = true,
 ) {
-    val colors = LocalDiaryColors.current
     val mobile = controller.platform.mobile
     val isTask = section == "tasks"
-    val alpha by animateFloatAsState(if (entry.status) .6f else 1f, tween(if (animate) 160 else 0), label = "Выполнение")
     var expanded by rememberSaveable(entry.id, entry.collapse) { mutableStateOf(!entry.collapse) }
-    val reorder by rememberUpdatedState(onReorder)
-    val drag = if (onReorder == null) Modifier else Modifier.pointerInput(entry.id) {
-        var amount = 0f
-        detectDragGesturesAfterLongPress(onDragStart = { amount = 0f }, onDragEnd = {
-            val distance = dragSteps(amount, (if (mobile) 62 else 78).dp.toPx(), 24.dp.toPx())
-            if (distance != 0) reorder?.invoke(distance)
-        }) { change, delta -> change.consume(); amount += delta.y }
-    }
-
-    Row(Modifier.fillMaxWidth().alpha(alpha)
-        .diaryPanel(if (colors.glass == "none") 14 else 26, taskCard = isTask)
-        .then(if (animate && entry.collapse) Modifier.animateContentSize() else Modifier)
-        .padding(if (mobile) 6.dp else 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (mobile) 4.dp else 10.dp)) {
-        if (!mobile) EntryMenu(controller, entry, section)
+    Row(Modifier.fillMaxWidth()
+        .diaryPanel(16, taskCard = isTask)
+        .then(if (animate && entry.collapse) Modifier.animateContentSize(tween(190)) else Modifier)
+        .padding(horizontal = if (mobile) 4.dp else 12.dp, vertical = if (mobile) 4.dp else 8.dp),
+        verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(if (mobile) 4.dp else 10.dp)) {
+        val controlSize = if (mobile) 48.dp else 40.dp
         if (isTask) {
-            Box(Modifier.size(40.dp).toggleable(entry.status, role = Role.Checkbox,
-                onValueChange = { controller.perform("toggle", "id" to entry.id, "completed" to it) })
-                .semantics { contentDescription = "Отметить выполнение" }, contentAlignment = Alignment.Center) {
-                MaterialGlyph(if (entry.status) DiarySymbol.CHECK_CIRCLE else DiarySymbol.RADIO_BUTTON_UNCHECKED, 22.dp,
-                    if (entry.status) colors.success else colors.muted)
+            CompletionControl(entry.status, animate, controlSize) {
+                controller.perform("toggle", "id" to entry.id, "completed" to it)
             }
         }
         if (mobile && entry.attachments.isNotEmpty()) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    EntryWords(entry, section, sourceGroup, showCreatedDate, expanded, { expanded = !expanded }, Modifier.weight(1f).then(drag))
-                    EntryMenu(controller, entry, section)
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    EntryWords(entry, section, sourceGroup, showCreatedDate, expanded, { expanded = !expanded },
+                        Modifier.weight(1f), controlSize)
+                    EntryMenu(controller, entry, section, size = controlSize)
                 }
                 EntryAttachments(controller, section, entry)
             }
         } else {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                EntryWords(entry, section, sourceGroup, showCreatedDate, expanded, { expanded = !expanded }, Modifier.then(drag))
+                EntryWords(entry, section, sourceGroup, showCreatedDate, expanded, { expanded = !expanded }, Modifier, controlSize)
                 if (entry.attachments.isNotEmpty()) EntryAttachments(controller, section, entry)
             }
-            if (mobile) EntryMenu(controller, entry, section)
+            EntryMenu(controller, entry, section, size = controlSize)
+        }
+    }
+}
+
+@Composable
+private fun CompletionControl(checked: Boolean, motion: Boolean, size: Dp, change: (Boolean) -> Unit) {
+    val colors = LocalDiaryColors.current
+    val progress by animateFloatAsState(if (checked) 1f else 0f, if (motion) tween(150) else snap(), label = "Отметка дела")
+    Box(Modifier.size(size).clip(CircleShape).toggleable(checked, role = Role.Checkbox, onValueChange = change)
+        .semantics { contentDescription = "Отметить выполнение" }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(21.dp).drawBehind {
+            val stroke = 1.5.dp.toPx()
+            drawCircle(colors.muted, radius = (this.size.minDimension - stroke) / 2, style = Stroke(stroke))
+            drawCircle(colors.success.copy(alpha = progress), radius = this.size.minDimension / 2)
+        }, contentAlignment = Alignment.Center) {
+            MaterialGlyph(DiarySymbol.CHECK, 15.dp, colors.surface.copy(alpha = progress))
         }
     }
 }
@@ -98,10 +102,11 @@ internal fun EntryCard(
 @Composable
 private fun EntryWords(
     entry: Entry, section: String, sourceGroup: String?, showCreatedDate: Boolean,
-    expanded: Boolean, toggleExpanded: () -> Unit, modifier: Modifier,
+    expanded: Boolean, toggleExpanded: () -> Unit, modifier: Modifier, controlSize: Dp,
 ) {
     val colors = LocalDiaryColors.current
-    Column(modifier.padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(if (colors.mobile) 3.dp else 6.dp)) {
+    Column(modifier.heightIn(min = controlSize).padding(start = if (section == "tasks") 0.dp else 12.dp, top = 7.dp, bottom = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
         LinkedText(entry.title, maxLines = if (expanded) Int.MAX_VALUE else 3, strike = entry.status)
         if (entry.collapse) {
             Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = toggleExpanded)
@@ -202,10 +207,15 @@ internal fun EntryMenu(controller: DiaryController, entry: Entry, section: Strin
                        beforeChange: () -> Unit = {}) {
     var open by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    Box(Modifier.padding(end = if (controller.platform.mobile) 6.dp else 0.dp)) {
+    Box {
         SymbolButton(DiarySymbol.MORE_VERT, if (section == "notes") "Действия с заметкой" else "Действия с делом",
-            size = size) { open = true }
-        DropdownMenu(open, { open = false }, containerColor = LocalDiaryColors.current.surface) {
+            size = size, fill = Color.Transparent, tint = LocalDiaryColors.current.muted) { open = true }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            shape = DiaryMenuShape,
+            containerColor = LocalDiaryColors.current.surface,
+        ) {
             fun close(action: () -> Unit) { open = false; action() }
             MenuAction("Редактировать", DiarySymbol.EDIT) {
                 close { beforeChange(); controller.editor = EditorData(section, entry.group, entry) }
@@ -232,7 +242,12 @@ internal fun EntryMenu(controller: DiaryController, entry: Entry, section: Strin
 
 @Composable
 internal fun MenuAction(label: String, icon: DiarySymbol, click: () -> Unit) {
-    DropdownMenuItem(text = { Text(label) }, leadingIcon = { MaterialGlyph(icon, 18.dp) }, onClick = click)
+    DropdownMenuItem(
+        text = { Text(label) },
+        leadingIcon = { MaterialGlyph(icon, 18.dp) },
+        onClick = click,
+        modifier = DiaryMenuItemModifier,
+    )
 }
 
 @Composable
@@ -266,6 +281,7 @@ internal fun LinkedText(text: String, modifier: Modifier = Modifier, maxLines: I
         }
     }
     Text(annotated, modifier, maxLines = maxLines, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
+        color = if (strike) colors.muted else Color.Unspecified,
         style = if (colors.mobile) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
         textDecoration = if (strike) TextDecoration.LineThrough else null)
 }

@@ -72,9 +72,13 @@ internal data class DiaryState(
     val account: String = "",
     @SerialName("account_encryption") val accountEncryption: Boolean? = null,
     @SerialName("cloud_configured") val cloudConfigured: Boolean = false,
+    @SerialName("cloud_connected") val cloudConnected: Boolean? = null,
+    @SerialName("upload_pending") val uploadPending: Boolean = false,
     @SerialName("can_undo") val canUndo: Boolean = false,
     @SerialName("icon_revision") val iconRevision: Int = 0,
-)
+) {
+    val cloudOffline get() = !locked && cloudConfigured && cloudConnected == false
+}
 
 internal fun JsonObject.value(key: String, fallback: String = "") =
     (get(key) as? JsonPrimitive)?.contentOrNull ?: fallback
@@ -124,6 +128,7 @@ internal interface DiaryPlatform {
     suspend fun saveFile(mime: String, name: String, from: LocalFile)
     suspend fun temporaryFile(name: String): LocalFile
     suspend fun readFile(file: LocalFile): ByteArray
+    fun hasClipboardAttachment(): Boolean = false
     suspend fun clipboardFiles(): List<LocalFile>
     suspend fun clipboardText(): String
     suspend fun copyText(value: String)

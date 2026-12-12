@@ -230,9 +230,7 @@ class MainWidgets(Utils3):
             self.search_field.expand = None
             self.search_field.width = 220
 
-        widgets = self.libs.widgets_for_ask_task(
-            "", "Добавить дело", "Новое дело", warning_text="Не добавляйте одинаковые дела",
-        )
+        widgets = self.libs.widgets_for_ask_task("", "Добавить дело", "Новое дело")
         self.entry_task = widgets["entry_task"]
         self.entry_task.autofocus = True
         self.collapse_task = self.libs.add_task_collapse_control(widgets)
@@ -352,8 +350,6 @@ class MainWidgets(Utils3):
         clear_button = ft.IconButton(
             ft.Icons.CLOSE_ROUNDED, tooltip="Убрать дату и время", on_click=clear_schedule,
         )
-        quick_actions = ft.Row([today_button, date_button, time_button, clear_button],
-                               spacing=6, run_spacing=6, wrap=True)
 
         def update_extra_controls():
             selected = extra_info_dropdown.value
@@ -362,12 +358,18 @@ class MainWidgets(Utils3):
             priority_row.visible = priority_dropdown.visible
             period.control.visible = selected == "execution_period"
             clear_button.visible = selected in ("deadline", "execution_period")
+            sync_important()
 
         def select_extra_info(_):
             update_extra_controls()
             self.page.update()
 
         extra_info_dropdown.on_select = select_extra_info
+        important_button, sync_important = self.libs.task_important_button(
+            extra_info_dropdown, priority_dropdown, select_extra_info,
+        )
+        quick_actions = ft.Row([today_button, date_button, time_button, clear_button, important_button],
+                               spacing=6, run_spacing=6, wrap=True)
         form_controls = widgets["Main Cont"].content.controls
         first_option = form_controls.index(self.entry_task) + 1
         form_controls[first_option:first_option] = [

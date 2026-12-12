@@ -53,10 +53,12 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
 internal const val ALL_TASKS = "__all_tasks__"
+private val homeSearchHeight = 48.dp
 private val mobileActionHeight = 56.dp
 private const val mobileActionRadius = 24
 internal val taskSortOptions = listOf("disabled" to "Отключено",
@@ -140,24 +142,36 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
         if (!mobile) add(HomeAction("update", DiarySymbol.REFRESH, "Обновить", "Обновить дела") { controller.refresh() })
     }
 
-    val searchRow: @Composable (Modifier) -> Unit = { modifier ->
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (showSearch) {
-                DiaryField(search, { search = it }, "$searchLabel…", Modifier.weight(1f),
-                    leading = DiarySymbol.SEARCH, autofocus = true)
-                SymbolButton(DiarySymbol.CLOSE, "Закрыть поиск", size = 48.dp) {
-                    search = ""
-                    showSearch = false
+    val searchRow: @Composable (Dp) -> Unit = { width ->
+        val uploading = controller.uploadPending
+        val showIndicator = controller.page == "home" && controller.editor == null && (controller.busy || uploading)
+        val minimumInlineWidth = if (showSearch) 304.dp else 280.dp
+        val uploadBelowSearch = showIndicator && uploading && width < minimumInlineWidth
+        Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (showIndicator && !uploadBelowSearch) {
+                    DiaryOperationIndicator(uploading, uploadHeight = homeSearchHeight)
                 }
-            } else {
-                DiaryAction(searchLabel, Modifier.weight(1f), icon = DiarySymbol.SEARCH, minHeight = 48.dp,
-                    contentAlignment = Alignment.Start) { showSearch = true }
+                if (showSearch) {
+                    DiaryField(search, { search = it }, "$searchLabel…", Modifier.weight(1f),
+                        leading = DiarySymbol.SEARCH, autofocus = true)
+                    SymbolButton(DiarySymbol.CLOSE, "Закрыть поиск", size = homeSearchHeight) {
+                        search = ""
+                        showSearch = false
+                    }
+                } else {
+                    DiaryAction(searchLabel, Modifier.weight(1f), icon = DiarySymbol.SEARCH, minHeight = homeSearchHeight,
+                        contentAlignment = Alignment.Start) { showSearch = true }
+                }
+                if (!isNotes) {
+                    SymbolButton(DiarySymbol.FILTER_ALT, "Фильтр дел",
+                        Modifier.semantics { if (filterApplied) stateDescription = "Фильтр активен" },
+                        size = homeSearchHeight, fill = if (filterApplied) colors.primary else colors.button,
+                        tint = if (filterApplied) colors.onPrimary else colors.text) { controller.open("filter") }
+                }
             }
-            if (!isNotes) {
-                SymbolButton(DiarySymbol.FILTER_ALT, "Фильтр дел",
-                    Modifier.semantics { if (filterApplied) stateDescription = "Фильтр активен" },
-                    size = 48.dp, fill = if (filterApplied) colors.primary else colors.button,
-                    tint = if (filterApplied) colors.onPrimary else colors.text) { controller.open("filter") }
+            if (uploadBelowSearch) {
+                DiaryOperationIndicator(uploading = true, uploadHeight = homeSearchHeight)
             }
         }
     }
@@ -175,18 +189,19 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
                 HomeGroupPager(groups, selected.id, ::select, pageModifier = pageModifier,
                     header = {
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            if (maxWidth >= 560.dp) {
+                            val headerWidth = maxWidth
+                            if (headerWidth >= 560.dp) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                                     Box(Modifier.weight(1f)) {
                                         TaskOverview(selected, entries.size, count, visible.size, search.isNotBlank(), mobile)
                                     }
-                                    searchRow(Modifier.width(288.dp))
+                                    searchRow(288.dp)
                                 }
                             } else {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     TaskOverview(selected, entries.size, count, visible.size, search.isNotBlank(), mobile)
-                                    searchRow(Modifier.fillMaxWidth())
+                                    searchRow(headerWidth)
                                 }
                             }
                         }
@@ -336,12 +351,13 @@ private fun MobileActionDock(
 private fun ActionBar(actions: List<HomeAction>, controller: DiaryController, vertical: Boolean) {
     val colors = LocalDiaryColors.current
     val mobile = controller.platform.mobile
+    val busyLocally = controller.busy && !controller.uploadPending
     if (vertical) {
         Column(Modifier.width(88.dp).fillMaxHeight().diaryPanel(18, toolbar = true)
             .verticalScroll(rememberScrollState()).padding(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             actions.forEach { ActionBarButton(it, labelled = true, Modifier.fillMaxWidth()) }
-            if (controller.busy) LoadingRing()
+            if (busyLocally) LoadingRing()
         }
     } else {
         Column(Modifier.fillMaxWidth().diaryPanel(if (mobile) mobileActionRadius else 16, toolbar = true).padding(6.dp)) {
@@ -349,9 +365,9 @@ private fun ActionBar(actions: List<HomeAction>, controller: DiaryController, ve
                 actions.forEach { action ->
                     ActionBarButton(action, mobile, if (mobile) Modifier.weight(1f) else Modifier)
                 }
-                if (!mobile && controller.busy) LoadingRing()
+                if (!mobile && busyLocally) LoadingRing()
             }
-            if (mobile && controller.busy) {
+            if (mobile && busyLocally) {
                 androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(3.dp),
                     color = colors.accent, trackColor = colors.progressTrack)
             }

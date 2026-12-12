@@ -45,10 +45,15 @@ kotlin {
         val desktopMain by getting {
             dependencies {
                 implementation(compose.desktop.currentOs)
+                implementation("net.java.dev.jna:jna-platform:5.14.0")
                 implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
             }
         }
     }
+}
+
+tasks.named<ProcessResources>("desktopProcessResources") {
+    from(repository.file("assets/dnevnik.ico"))
 }
 
 val signingVariables = listOf("DIARY_KEYSTORE", "DIARY_STORE_PASSWORD", "DIARY_KEY_ALIAS", "DIARY_KEY_PASSWORD")
@@ -65,7 +70,7 @@ android {
         manifestPlaceholders["diaryAppLabel"] = if (bundledDropboxConfig == null) "Дневник" else "Дневник Dropbox"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("diaryVersionCode").orElse("1").get().toInt()
+        versionCode = providers.gradleProperty("diaryVersionCode").orElse("3").get().toInt()
         versionName = diaryVersion.get()
     }
     sourceSets.getByName("main") {

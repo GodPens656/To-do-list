@@ -51,10 +51,15 @@ class DiaryBridgeTest(unittest.TestCase):
                                               'DROPBOX_ACCESS_TOKEN = "test access token"\n', encoding="utf-8")
             archive = invoke("--export-local-profile", local)
             invoke("--import-local-profile", dropbox, payload=archive)
-            copied = json.loads(invoke(dropbox, payload=b'{"action":"snapshot"}\n'))["data"]
+            copied, refreshed = [json.loads(result)["data"] for result in invoke(
+                dropbox, payload=b'{"action":"snapshot"}\n{"action":"sync"}\n',
+            ).splitlines()]
 
             self.assertTrue(copied["cloud_configured"])
-            self.assertEqual(copied["tasks"], saved["tasks"])
+            self.assertFalse(copied["cloud_connected"])
+            self.assertFalse(refreshed["cloud_connected"])
+            self.assertEqual(saved["tasks"], copied["tasks"])
+            self.assertEqual(copied["tasks"], refreshed["tasks"])
             self.assertEqual(copied["settings"]["theme_style"], "nord")
             self.assertEqual({name: (local / name).read_bytes() for name in tracked}, original)
             self.assertFalse((dropbox / ".diary-key").exists())
@@ -108,6 +113,8 @@ assert not (root / ".diary-key").exists()
         self.assertTrue(call("startup_preferences")["load_screen"])
         initial = call("snapshot")
         self.assertFalse(initial["cloud_configured"])
+        self.assertFalse(initial["upload_pending"])
+        self.assertFalse(call("upload_status"))
         self.assertEqual("default", initial["groups"][0]["id"])
         self.assertEqual(USAGE_NOTES, initial["usage_notes"])
         self.assertFalse(initial["settings"]["notes_accepted"])

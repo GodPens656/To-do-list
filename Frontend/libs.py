@@ -260,6 +260,28 @@ class Fr_Libs:
         """Список для горизонтального Row: поле и меню занимают его ширину."""
         return ft.Dropdown(expand=True, expanded_insets=0, **kwargs)
 
+    def task_important_button(self, selector, priority, on_change):
+        button = self.create_style_button("Важно")
+        button.style.padding = ft.Padding.symmetric(horizontal=12, vertical=8)
+
+        def is_important():
+            return selector.value == "priority" and priority.value == "Важно"
+
+        def sync():
+            button.icon = ft.Icons.CHECK_ROUNDED if is_important() else None
+            button.tooltip = "Снять отметку важности" if is_important() else "Отметить как важное"
+
+        def toggle(event):
+            important = not is_important()
+            selector.value = "priority" if important else "created_date"
+            priority.value = "Важно" if important else "Неважно"
+            on_change(event)
+
+        button.on_click = toggle
+        priority.on_select = on_change
+        sync()
+        return button, sync
+
     def create_task_status_filter(self, value=None, **kwargs):
         return ft.Dropdown(
             value=value or "disabled",
@@ -277,7 +299,7 @@ class Fr_Libs:
         text_for_button,
         title,
         with_interval=False,
-        warning_text="Не создавайте одинаковые дела",
+        warning_text="",
         *,
         max_length=MAX_TEXT_LENGTH,
     ):

@@ -1224,6 +1224,7 @@ class Front(NotesMixin, ReorderingMixin):
     def _add_task_metadata_controls(self, dialog, metadata=None, deadline_as_days=False,
                                     *, task_id=None, attachment_section="tasks"):
         """Adds the single-choice metadata picker and returns its current values."""
+        creating = metadata is None and task_id is None
         metadata = metadata or {}
         deadline = metadata.get("deadline") or ""
         collapse_task = self.libs.add_task_collapse_control(dialog, metadata.get("collapse", False))
@@ -1286,11 +1287,18 @@ class Front(NotesMixin, ReorderingMixin):
             priority_dropdown.visible = selector.value == "priority"
             priority_row.visible = priority_dropdown.visible
             period.control.visible = selector.value == "execution_period"
+            if creating:
+                sync_important()
             # Переразметка видимых полей ограничена формой метаданных.
             self._update_control(dialog["Main Cont"])
 
         selector.on_select = update_visibility
         controls = dialog["Main Cont"].content.controls
+        if creating:
+            important_button, sync_important = self.libs.task_important_button(
+                selector, priority_dropdown, update_visibility,
+            )
+            controls.insert(-1, ft.Row([important_button]))
         attachments = AttachmentEditor(
             self.libs, metadata.get("attachments"), back=self.back,
             task_id=task_id or metadata.get("id"), section=attachment_section,

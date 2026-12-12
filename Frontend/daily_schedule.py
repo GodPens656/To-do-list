@@ -134,6 +134,9 @@ class DailyTaskSchedule:
             ft.Icons.REFRESH_ROUNDED, tooltip="Обновить расписание",
             icon_color=self.colors["TxtColor"], on_click=lambda _: self.refresh(),
         )
+        self.back_button = self.libs.create_style_button("Назад", ft.Icons.ARROW_BACK_ROUNDED)
+        self.back_button.tooltip = back_tooltip
+        self.back_button.on_click = front.close_page
         self.add_task_button = self.libs.create_style_button("Добавить дело", ft.Icons.ADD_ROUNDED, primary=True)
         self.add_task_button.on_click = self.open_new_task
         if compact and not front.phone:
@@ -172,7 +175,7 @@ class DailyTaskSchedule:
                                self.group_filter, self.refresh_button], spacing=12),
                    ])
         self.undo_button = None
-        view_controls = [self.view_switch] if front.phone else [self.add_task_button, self.view_switch]
+        view_controls = [self.view_switch] if front.phone else [self.back_button, self.add_task_button, self.view_switch]
         self.layout = _ScheduleLayout([
             ft.Container(ft.Column(toolbar, spacing=14), padding=ft.Padding.only(top=8)),
             ft.Row([*view_controls, self.status_filter], spacing=8, run_spacing=8, wrap=True),
@@ -189,12 +192,12 @@ class DailyTaskSchedule:
             self.undo_button.tooltip = "Отменить последнее действие"
             self.undo_button.disabled = not front.back.can_undo()
             self.undo_button.on_click = lambda _: front.undo_last_action(refresh_schedule=self.refresh)
-            actions = ft.Row([self.add_task_button, self.undo_button])
+            actions = ft.Row([self.back_button, self.add_task_button, self.undo_button])
             panel = ft.Container(
                 ft.Column([actions]), bgcolor=self.colors["ContBgColor"],
                 border=ft.Border.all(self.PANEL_BORDER_WIDTH, self.colors["SoftBorderColor"]),
             )
-            self.libs.style_glass_toolbar(panel, actions, labels=("Добавить дело", "Отмена"))
+            self.libs.style_glass_toolbar(panel, actions, labels=("Назад", "Добавить дело", "Отмена"))
             if self.libs.glass_mobile:
                 bottom = 16
                 inset = self.libs.MOBILE_TOOLBAR_BUTTON_HEIGHT + 2 * panel.padding + bottom

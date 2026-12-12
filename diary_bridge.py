@@ -108,20 +108,17 @@ class Diary:
         self.back.on_data_change = self.cloud.alg_for_redact
 
     def refresh(self, cloud=False):
+        from Backend.dropbox_disk import DropboxDiskError
+
         if cloud and self.cloud_configured:
             self.cloud.connect = self.cloud.check_connect()
-            if not self.cloud.connect:
-                raise ValueError("Dropbox недоступен. Проверьте соединение.")
         if (cloud or not self.started) and self.cloud_configured and self.cloud.connect:
-            if cloud:
+            try:
                 self.cloud.alg_for_start_app()
-            else:
-                from Backend.dropbox_disk import DropboxDiskError
-
-                try:
-                    self.cloud.alg_for_start_app()
-                except DropboxDiskError:
-                    self.cloud.connect = False
+            except DropboxDiskError as error:
+                if cloud and not error.retryable:
+                    raise
+                self.cloud.connect = False
         with self.cloud.file_lock():
             self.back.migrate_groups_storage()
             self.extended.check_repeat_tasks()
@@ -190,6 +187,8 @@ class Diary:
             "account": account[1] if len(account) > 1 else "",
             "account_encryption": self.cloud.account_encryption_enabled(account[0]) if len(account) > 1 else None,
             "cloud_configured": self.cloud_configured,
+            "cloud_connected": self.cloud_configured and self.cloud.connect,
+            "upload_pending": self.cloud.upload_pending,
             "can_undo": self.back.can_undo(),
         }
 
@@ -234,7 +233,9 @@ class Diary:
         raise ValueError("Неизвестный список.")
 
     def _attachments(self, section, group, id, kept, added, edits):
-        from Backend.attachments import MAX_FILE_BYTES, MAX_TASK_BYTES, edit_image_attachment, make_attachment
+        from Backend.attachments import (
+            ATTACHMENT_LIMIT_MB, MAX_FILE_BYTES, MAX_TASK_BYTES, edit_image_attachment, make_attachment,
+        )
 
         current = next((item for item in self._entries(section, group) if item.get("id") == id), {})
 
@@ -250,7 +251,7 @@ class Diary:
                 attachment = make_attachment(item["name"], file.read(MAX_FILE_BYTES + 1))
             attachments.append(transformed(attachment, item["path"]))
         if (added or edits) and sum(item["size"] for item in attachments) > MAX_TASK_BYTES:
-            raise ValueError("Общий размер вложений записи не должен превышать 20 МБ.")
+            raise ValueError(f"Общий размер вложений записи не должен превышать {ATTACHMENT_LIMIT_MB} МБ.")
         return attachments
 
     def save(self, section, group, id, text, kept, added, edits=None, **fields):
@@ -417,6 +418,8 @@ class Diary:
     def dispatch(self, command, fields):
         if command == "startup_preferences":
             return self.startup_preferences()
+        if command == "upload_status":
+            return self.cloud.upload_pending
         if command == "unlock":
             _require(self.extended.verify_app_password(fields["password"]), "Неверный пароль.")
             self.locked = False

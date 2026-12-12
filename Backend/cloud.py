@@ -92,6 +92,7 @@ class Cloud(SharedGroupsMixin):
         # поля смешивали запросы разных посетителей сайта.
         self._pending_login_password = None
         self._upload_cv = threading.Condition()
+        self._upload_in_progress = False
         self._upload_state_callback = None
         self._last_synced_versions = {}
         self._last_synced_versions_lock = threading.Lock()
@@ -180,6 +181,11 @@ class Cloud(SharedGroupsMixin):
     def set_upload_state_callback(self, callback):
         """Регистрирует callback для показа/скрытия индикатора выгрузки."""
         self._upload_state_callback = callback
+
+    @property
+    def upload_pending(self):
+        with self._upload_cv:
+            return self._pending_login_password is not None or self._upload_in_progress
 
     def _notify_upload_state(self, is_uploading):
         callback = self._upload_state_callback
@@ -761,6 +767,7 @@ class Cloud(SharedGroupsMixin):
                     self._upload_cv.wait(timeout=0.7)
                     login_password = self._pending_login_password
                     self._pending_login_password = None
+                    self._upload_in_progress = login_password is not None
             try:
                 if login_password:
                     self.upload(login_password)
@@ -768,6 +775,9 @@ class Cloud(SharedGroupsMixin):
                     self.sync_shared_groups()
             except Exception as exc:
                 print(f"Ошибка фоновой выгрузки: {type(exc).__name__}")
+            finally:
+                with self._upload_cv:
+                    self._upload_in_progress = False
             # Очередь изменений имеет приоритет над резервным копированием.
             with self._upload_cv:
                 if self._pending_login_password is not None:

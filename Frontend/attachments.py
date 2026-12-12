@@ -12,7 +12,7 @@ import flet as ft
 from PIL import Image
 
 from Backend.attachments import (
-    MAX_FILE_BYTES, MAX_TASK_BYTES, attachment_bytes, attachment_name,
+    ATTACHMENT_LIMIT_MB, MAX_FILE_BYTES, MAX_TASK_BYTES, attachment_bytes, attachment_name,
     edit_image_attachment, image_preview, make_attachment,
 )
 from Backend.clipboard import (
@@ -98,7 +98,7 @@ def prepare_attachments(selected, existing, *, web):
     """Validate metadata before reading local files; keep reads bounded."""
     for item in selected:
         if item.size and item.size > MAX_FILE_BYTES:
-            raise ValueError("Размер одного файла не должен превышать 10 МБ.")
+            raise ValueError(f"Размер одного файла не должен превышать {ATTACHMENT_LIMIT_MB} МБ.")
     pending = []
     total = sum(item.get("size", 0) for item in existing)
     for item in selected:
@@ -109,7 +109,7 @@ def prepare_attachments(selected, existing, *, web):
         attachment = make_attachment(item.name, content)
         total += attachment["size"]
         if total > MAX_TASK_BYTES:
-            raise ValueError("Общий размер вложений одной записи не должен превышать 20 МБ.")
+            raise ValueError(f"Общий размер вложений одной записи не должен превышать {ATTACHMENT_LIMIT_MB} МБ.")
         pending.append(attachment)
     return pending
 
@@ -617,13 +617,13 @@ class AttachmentEditor:
         self.add = ft.TextButton("Прикрепить файлы", icon=ft.Icons.ATTACH_FILE_ROUNDED,
                                  icon_color=libs.FletIconColor,
                                  style=ft.ButtonStyle(color=libs.TxtColor),
-                                 tooltip=f"До 10 МБ на файл и до 20 МБ на {self.item_label}",
+                                 tooltip=f"До {ATTACHMENT_LIMIT_MB} МБ на {self.item_label}",
                                  on_click=self.pick)
         self.paste_button = ft.TextButton("Вставить из буфера", icon=ft.Icons.CONTENT_PASTE_ROUNDED,
                                          icon_color=libs.FletIconColor,
                                          style=ft.ButtonStyle(color=libs.TxtColor), on_click=self.paste,
                                          tooltip="Вставить файлы или изображение из буфера обмена (Ctrl+V)")
-        self.limit = ft.Text("Общий лимит вложений аккаунта — 10 МБ",
+        self.limit = ft.Text(f"Общий лимит вложений аккаунта — {ATTACHMENT_LIMIT_MB} МБ",
                              size=libs.text_size(12), color=libs.TxtColor, visible=False)
         self.control = ft.Column([self.add, self.files, self.error, self.limit, self.paste_button],
                                  spacing=4, data=self)
@@ -640,9 +640,9 @@ class AttachmentEditor:
     def refresh(self):
         self.limit.visible = self.back is not None and self.back.is_authenticated()
         self.add.tooltip = (
-            "Общий объём вложений аккаунта — до 10 МБ"
+            f"Общий объём вложений аккаунта — до {ATTACHMENT_LIMIT_MB} МБ"
             if self.limit.visible
-            else f"До 10 МБ на файл и до 20 МБ на {self.item_label}"
+            else f"До {ATTACHMENT_LIMIT_MB} МБ на {self.item_label}"
         )
         self.files.controls = attachment_controls(
             self.libs, self.attachments, self.remove,
@@ -658,7 +658,7 @@ class AttachmentEditor:
 
     def _validate(self, attachments):
         if sum(item["size"] for item in attachments) > MAX_TASK_BYTES:
-            raise ValueError("Общий размер вложений одной записи не должен превышать 20 МБ.")
+            raise ValueError(f"Общий размер вложений одной записи не должен превышать {ATTACHMENT_LIMIT_MB} МБ.")
         if self.back is not None:
             kwargs = {"group_id": self.group_id} if self.section == "notes" else {}
             self.back.validate_attachment_selection(

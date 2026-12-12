@@ -1,6 +1,7 @@
 package ru.diary.compose
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -9,10 +10,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import diary.app.generated.resources.Res
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
+import org.jetbrains.compose.resources.decodeToImageBitmap
 import java.awt.Desktop
 import java.awt.EventQueue
 import java.awt.FileDialog
@@ -41,17 +44,25 @@ import kotlin.time.Instant
 fun main() = application {
     val platform = remember { DesktopDiary() }
     val controller = rememberDiaryController(platform)
+    val icon by produceState<BitmapPainter?>(null) {
+        value = BitmapPainter(Res.readBytes("files/dnevnik.png").decodeToImageBitmap())
+    }
     var windowReady by remember { mutableStateOf(false) }
     DisposableEffect(platform) { onDispose(platform::close) }
     if (controller.firstFrameReady) SideEffect { windowReady = true }
     if (windowReady) {
         Window(onCloseRequest = ::exitApplication, title = "Дневник",
+            icon = icon,
             state = rememberWindowState(width = 1050.dp, height = 750.dp),
             onPreviewKeyEvent = { event ->
                 val back = platform.back
                 if (event.key == Key.Escape && event.type == KeyEventType.KeyUp && back != null) { back(); true } else false
             }) {
-            DiaryApp(controller)
+            DisposableEffect(window) {
+                platform.reminderWindow = window
+                onDispose { platform.closeReminderWindow() }
+            }
+            DiaryApp(controller, windowAppearance = { DiaryWindowAppearance(window) })
         }
     }
 }
@@ -84,6 +95,8 @@ private class DesktopDiary : DiaryPlatform {
     private var reminderFuture: ScheduledFuture<*>? = null
     private var reminderTime: Instant? = null
     private var trayIcon: TrayIcon? = null
+    var reminderWindow: java.awt.Window? = null
+    private var windowsNotifications: WindowsReminderNotifications? = null
 
     @Synchronized
     private fun startBridge() {
@@ -139,6 +152,26 @@ private class DesktopDiary : DiaryPlatform {
     }
 
     private fun showReminders(messages: List<String>) = EventQueue.invokeLater {
+        val body = messages.joinToString("\n")
+        val window = reminderWindow ?: return@invokeLater
+        val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+        if (windows) {
+            val shown = runCatching {
+                val notifications = windowsNotifications ?: WindowsReminderNotifications(window).also {
+                    windowsNotifications = it
+                }
+                notifications.show("To-do", body)
+            }.onFailure { error ->
+                System.err.println("Не удалось показать уведомление Windows: ${error.message}")
+            }.getOrDefault(false)
+            if (shown) {
+                trayIcon?.let { SystemTray.getSystemTray().remove(it) }
+                trayIcon = null
+                return@invokeLater
+            }
+            windowsNotifications?.close()
+            windowsNotifications = null
+        }
         if (!SystemTray.isSupported()) return@invokeLater
         val icon = trayIcon ?: TrayIcon(BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB).apply {
             createGraphics().useGraphics { graphics ->
@@ -148,7 +181,8 @@ private class DesktopDiary : DiaryPlatform {
                 graphics.drawString("✓", 10, 20)
             }
         }, "Дневник").also { SystemTray.getSystemTray().add(it); trayIcon = it }
-        icon.displayMessage("To-do", messages.joinToString("\n"), TrayIcon.MessageType.INFO)
+        val messageType = if (windows) TrayIcon.MessageType.NONE else TrayIcon.MessageType.INFO
+        icon.displayMessage("To-do", body, messageType)
     }
 
     override fun testReminder() = showReminders(listOf("Не забывайте о своих делах"))
@@ -204,6 +238,14 @@ private class DesktopDiary : DiaryPlatform {
         withContext(Dispatchers.Swing) { Toolkit.getDefaultToolkit().systemClipboard.setContents(clipboardData, null) }
     }
 
+    override fun hasClipboardAttachment(): Boolean = try {
+        val clipboard = Toolkit.getDefaultToolkit().systemClipboard
+        clipboard.isDataFlavorAvailable(DataFlavor.javaFileListFlavor) ||
+            clipboard.isDataFlavorAvailable(DataFlavor.imageFlavor)
+    } catch (_: IllegalStateException) {
+        false
+    }
+
     override suspend fun clipboardFiles(): List<LocalFile> = withContext(Dispatchers.Swing) {
         val content = Toolkit.getDefaultToolkit().systemClipboard.getContents(null) ?: return@withContext emptyList()
         if (content.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
@@ -248,9 +290,17 @@ private class DesktopDiary : DiaryPlatform {
         Unit
     }
 
+    fun closeReminderWindow() {
+        reminderWindow = null
+        windowsNotifications?.close()
+        windowsNotifications = null
+        trayIcon?.let { SystemTray.getSystemTray().remove(it) }
+        trayIcon = null
+    }
+
     fun close() {
         reminderExecutor.shutdownNow()
-        trayIcon?.let { SystemTray.getSystemTray().remove(it) }
+        closeReminderWindow()
         child?.destroy()
     }
 }

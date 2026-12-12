@@ -140,7 +140,10 @@ internal fun CalendarPage(controller: DiaryController, state: DiaryState, startM
                     }
                     if (!month) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (!mobile) DiaryAction("Добавить дело", icon = DiarySymbol.ADD, primary = true, minHeight = 34.dp) { openNew() }
+                            if (!mobile) {
+                                DiaryAction("Назад", icon = DiarySymbol.ARROW_BACK, minHeight = 34.dp, onClick = controller::back)
+                                DiaryAction("Добавить дело", icon = DiarySymbol.ADD, primary = true, minHeight = 34.dp) { openNew() }
+                            }
                             ScheduleSegments("Список", "Таблица", table, compact) { table = it }
                             Box(if (compact) Modifier.fillMaxWidth() else Modifier.width(250.dp)) {
                                 Choice("Дополнительный фильтр", status, taskStatusOptions) { status = it }
@@ -253,20 +256,26 @@ private fun ScheduleSegments(first: String, second: String, selectedSecond: Bool
 
 @Composable
 private fun CalendarActions(controller: DiaryController, modifier: Modifier, create: (Int?, String?) -> Unit) {
-    val colors = LocalDiaryColors.current
     Row(modifier.diaryPanel(40, toolbar = true).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        for ((index, name) in listOf("Добавить дело", "Отмена").withIndex()) {
-            val enabled = index == 0 || controller.state?.canUndo == true
-            Column(Modifier.weight(1f).height(62.dp).clip(CircleShape).alpha(if (enabled) 1f else .38f)
-                .clickable(enabled = enabled, role = Role.Button) {
-                    if (index == 0) create(null, null) else controller.perform("undo")
-                }, horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
-                if (index == 0) DiaryGlyph("plusS", DiarySymbol.ADD, 32.dp)
-                else MaterialGlyph(DiarySymbol.UNDO, 32.dp)
-                Text(name, style = MaterialTheme.typography.labelSmall, color = colors.text)
-            }
+        CalendarAction("Назад", DiarySymbol.ARROW_BACK, onClick = controller::back)
+        CalendarAction("Добавить дело", DiarySymbol.ADD, asset = "plusS") { create(null, null) }
+        CalendarAction("Отмена", DiarySymbol.UNDO, enabled = controller.state?.canUndo == true) {
+            controller.perform("undo")
         }
+    }
+}
+
+@Composable
+private fun RowScope.CalendarAction(
+    name: String, icon: DiarySymbol, asset: String? = null, enabled: Boolean = true, onClick: () -> Unit,
+) {
+    Column(Modifier.weight(1f).height(62.dp).clip(CircleShape).alpha(if (enabled) 1f else .38f)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+        if (asset == null) MaterialGlyph(icon, 32.dp) else DiaryGlyph(asset, icon, 32.dp)
+        Text(name, style = MaterialTheme.typography.labelSmall, color = LocalDiaryColors.current.text,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

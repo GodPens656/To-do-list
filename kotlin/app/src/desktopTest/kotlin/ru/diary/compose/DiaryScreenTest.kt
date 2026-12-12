@@ -15,15 +15,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
@@ -52,6 +57,32 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class DiaryScreenTest {
+    @Test
+    @OptIn(InternalComposeUiApi::class)
+    fun shiftEnterReplacesSelectionWithLineBreakAndMovesCaret() {
+        var text by mutableStateOf("Первая_Вторая")
+        val scene = ImageComposeScene(440, 150, coroutineContext = Dispatchers.Unconfined) {
+            DiaryField(text, { text = it }, "Текст заметки",
+                multiline = true, autofocus = true, shiftEnterLineBreak = true)
+        }
+        try {
+            scene.render(0).close()
+            repeat("Первая".length) { index ->
+                scene.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyDown))
+                scene.render((index + 1) * 10_000_000L).close()
+            }
+            scene.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyDown, isShiftPressed = true))
+            scene.render(70_000_000L).close()
+            assertTrue(scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown, isShiftPressed = true)))
+            assertEquals("Первая\nВторая", text)
+            scene.render(80_000_000L).close()
+            assertTrue(scene.sendKeyEvent(KeyEvent(Key.NumPadEnter, KeyEventType.KeyDown, isShiftPressed = true)))
+            assertEquals("Первая\n\nВторая", text)
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test
     fun desktopMouseDragSlidesBetweenGroupsBeforeRelease() = runBlocking {
         val groups = listOf(Group("first", "Первая"), Group("second", "Вторая"))
@@ -215,13 +246,51 @@ class DiaryScreenTest {
     }
 
     @Test
-    fun rendersMainScreenAndFullPageEditorAtDesktopAndPhoneWidths() {
+    fun importantShortcutSavesPriorityFromPhoneEditor() = runBlocking {
+        val state = fixture(true)
+        val request = CompletableDeferred<String>()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(PreviewPlatform(true) {
+            request.complete(it)
+            """{"data":{}}"""
+        }, scope)
+        val editor = EditorData("tasks", "default", seedText = "Отправить отчёт")
+        val scene = ImageComposeScene(390, 844, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(state, true) { DiaryBackdrop(state.settings) { EditEntryScreen(controller, state, editor) } }
+        }
+        try {
+            scene.render(0).close()
+            scene.mouse(PointerEventType.Press, 310f, 337f)
+            scene.mouse(PointerEventType.Release, 310f, 337f)
+            scene.render(50_000_000L).close()
+            scene.mouse(PointerEventType.Press, 90f, 508f)
+            scene.mouse(PointerEventType.Release, 90f, 508f)
+            val saved = diaryJson.parseToJsonElement(withTimeout(5_000) { request.await() }).jsonObject
+            assertEquals("save", saved.value("action"))
+            val args = saved.getValue("args").jsonObject
+            assertEquals("priority", args.value("info_type"))
+            assertEquals("Важно", args.value("priority"))
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun rendersMainScreenAndFullPageEditorAtDesktopAndPhoneWidths() = runBlocking {
         for ((phone, width, height) in listOf(Triple(false, 1050, 750), Triple(true, 390, 844))) {
             val controller = DiaryController(PreviewPlatform(phone), CoroutineScope(Dispatchers.Unconfined))
             val state = fixture(phone)
             val prefix = if (phone) "phone" else "desktop"
             val home = render(width, height, "$prefix-home") {
                 DiaryTheme(state, phone) { DiaryBackdrop(state.settings) { HomePage(controller, state) } }
+            }
+            if (phone) {
+                val syncing = DiaryController(PreviewPlatform(true) { """{"data":{"upload_pending":true}}""" }, this)
+                syncing.update()
+                render(260, height, "narrow-phone-home-upload") {
+                    DiaryTheme(state, true) { DiaryBackdrop(state.settings) { HomePage(syncing, state) } }
+                }
             }
             val editor = render(width, height, "$prefix-editor") {
                 DiaryTheme(state, phone) { DiaryBackdrop(state.settings) { EditEntryScreen(controller, state, EditorData("tasks", "default")) } }
@@ -483,6 +552,121 @@ class DiaryScreenTest {
             cloudResponse.complete(jsonObject("data" to jsonObject("version" to "synced")).toString())
             saved.await()
             assertEquals("saved", controller.state?.version)
+        }
+    }
+
+    @Test
+    fun offlineDialogFollowsDropboxConnectionAndCanBeDismissed() = runBlocking {
+        var configured = false
+        var connected = false
+        val controller = DiaryController(PreviewPlatform(false) {
+            jsonObject("data" to jsonObject("cloud_configured" to configured, "cloud_connected" to connected)).toString()
+        }, this)
+
+        controller.update()
+        assertFalse(controller.showOfflineDialog)
+
+        configured = true
+        controller.update()
+        assertTrue(controller.showOfflineDialog)
+        controller.dismissOfflineDialog()
+        controller.refreshInBackground()
+        assertFalse(controller.showOfflineDialog)
+        controller.update("sync")
+        assertTrue(controller.showOfflineDialog)
+
+        connected = true
+        controller.refreshInBackground()
+        assertFalse(controller.showOfflineDialog)
+        connected = false
+        controller.refreshInBackground()
+        assertTrue(controller.showOfflineDialog)
+    }
+
+    @Test
+    fun uploadIndicatorStaysActiveAfterTheEditorCloses() = runBlocking {
+        withTimeout(5_000) {
+            var uploading = false
+            val controller = DiaryController(PreviewPlatform(false) { request ->
+                val data = when (diaryJson.parseToJsonElement(request).jsonObject.value("action")) {
+                    "save" -> {
+                        uploading = true
+                        jsonObject("upload_pending" to true)
+                    }
+                    "upload_status" -> uploading
+                    else -> error("Unexpected bridge call")
+                }
+                jsonObject("data" to data).toString()
+            }, this)
+            controller.editor = EditorData("tasks", "default")
+
+            controller.work {
+                controller.update("save")
+                controller.editor = null
+            }
+            coroutineContext[Job]!!.children.single().join()
+            assertNull(controller.editor)
+            assertFalse(controller.busy)
+            assertTrue(controller.uploadPending)
+
+            controller.refreshUploadStatus()
+            assertTrue(controller.uploadPending)
+            uploading = false
+            controller.refreshUploadStatus()
+            assertFalse(controller.uploadPending)
+        }
+    }
+
+    @Test
+    fun uploadArrowFillsFromBottomAndRestartsWithTheCloudInPlace() {
+        val scene = ImageComposeScene(224, 144, density = Density(3f), coroutineContext = Dispatchers.Unconfined) {
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                DiaryOperationIndicator(uploading = true, color = Color.Cyan, uploadHeight = 48.dp)
+            }
+        }
+        var frameTime = 0L
+        fun frame(milliseconds: Long): BufferedImage {
+            while (frameTime + 16 < milliseconds) {
+                frameTime += 16
+                scene.render(frameTime * 1_000_000L).close()
+            }
+            frameTime = milliseconds
+            return scene.render(frameTime * 1_000_000L).use { image ->
+                image.encodeToData()!!.use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+            }
+        }
+        fun coloredRows(image: BufferedImage) = (0 until image.height).filter { row ->
+            (0 until image.width).any { column ->
+                val color = Color(image.getRGB(column, row))
+                color.red < .1f && color.green > .7f && color.blue > .7f
+            }
+        }
+        fun cloudTop(image: BufferedImage) = image.getRGB(0, 0, image.width, 28, null, 0, image.width)
+
+        try {
+            scene.render(0).close()
+            val start = frame(32)
+            val partial = frame(780)
+            val full = frame(1_600)
+            val restarted = frame(1_820)
+
+            val cloudRows = (0 until start.height).filter { row ->
+                (0 until start.width).any { column -> start.getRGB(column, row) != Color.Black.toArgb() }
+            }
+            assertEquals(0, cloudRows.first())
+            assertEquals(start.height - 1, cloudRows.last())
+            assertTrue(cloudTop(start).any { it != Color.Black.toArgb() })
+            assertTrue(cloudTop(start).contentEquals(cloudTop(full)))
+            assertTrue(coloredRows(start).isEmpty())
+            val partialRows = coloredRows(partial)
+            val fullRows = coloredRows(full)
+            assertTrue(partialRows.isNotEmpty(), "Стрелка должна частично заполниться к середине цикла")
+            assertTrue(fullRows.isNotEmpty(), "Стрелка должна заполниться к концу цикла")
+            assertTrue(fullRows.first() < partialRows.first())
+            assertEquals(fullRows.last(), partialRows.last())
+            assertTrue(coloredRows(restarted).isEmpty())
+        } finally {
+            scene.close()
         }
     }
 

@@ -369,19 +369,20 @@ class BackupTests:
 
     def test_worker_drains_new_uploads_before_checking_backups(self):
         events = []
-        self.cloud._pending_login_password = 'user_password'
+        self.cloud.request_upload('user_password')
+        self.assertTrue(self.cloud.upload_pending)
 
         def upload(account):
-            events.append('upload')
+            events.append(('upload', self.cloud.upload_pending))
             if len(events) == 1:
                 self.cloud.request_upload(account)
 
         self.cloud.upload = Mock(side_effect=upload)
-        self.cloud._check_weekly_backup = Mock(side_effect=lambda: events.append('backup'))
+        self.cloud._check_weekly_backup = Mock(side_effect=lambda: events.append(('backup', self.cloud.upload_pending)))
         with patch.object(self.cloud._upload_cv, 'wait', side_effect=[None, None, SystemExit]):
             with self.assertRaises(SystemExit):
                 self.cloud._upload_worker()
-        self.assertEqual(events, ['upload', 'upload', 'backup'])
+        self.assertEqual(events, [('upload', True), ('upload', True), ('backup', False)])
 
     def test_login_wakes_worker(self):
         with patch.object(self.cloud._upload_cv, 'notify') as notify:

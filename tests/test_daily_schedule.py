@@ -650,7 +650,10 @@ class DailyScheduleUiTests(unittest.TestCase):
                 front.today_btn.on_click(None)
                 self.assertEqual(len(front.screen_stack), 2)
                 self.assertEqual(front.daily_schedule.back.tooltip, "Назад к делам")
-                front.daily_schedule.back.on_click(None)
+                schedule = front.daily_schedule
+                controls = list(walk_controls(schedule.screen_content))
+                self.assertLess(controls.index(schedule.back_button), controls.index(schedule.add_task_button))
+                schedule.back_button.on_click(None)
                 self.assertEqual(front.screen_stack, [front.main_cont])
 
     def test_add_task_presets_period_and_returns_to_the_updated_schedule(self):

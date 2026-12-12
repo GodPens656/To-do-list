@@ -45,7 +45,7 @@ def editor_on_screen(front):
 
 class AttachmentTests(unittest.TestCase):
     def test_account_quota_counts_all_sections_and_actual_bytes_even_offline(self):
-        self.assertEqual(MAX_ACCOUNT_BYTES, 10 * 1024 * 1024)
+        self.assertEqual(MAX_ACCOUNT_BYTES, 50 * 1024 * 1024)
         front = make_front()
         front.cloud.check_user_data.return_value = True
         front.cloud.connect = False
@@ -112,7 +112,7 @@ class AttachmentTests(unittest.TestCase):
             with patch.object(ft.FilePicker, "pick_files", new=AsyncMock(return_value=[extra])):
                 asyncio.run(editor.pick(None))
             self.assertTrue(editor.error.visible)
-            self.assertIn("10 МБ", editor.error.value)
+            self.assertIn("50 МБ", editor.error.value)
             self.assertEqual(editor.values(), shared)
 
     def test_quota_rechecked_at_save_and_failed_form_is_preserved(self):
@@ -380,7 +380,7 @@ class AttachmentTests(unittest.TestCase):
                 self.assertFalse(pick.call_args.kwargs["with_data"])
             self.assertEqual(editor.values(), [existing])
             self.assertTrue(editor.error.visible)
-            self.assertIn("10 МБ", editor.error.value)
+            self.assertIn("50 МБ", editor.error.value)
             self.assertFalse(editor.add.disabled)
             front.page.run_task.assert_not_called()
 

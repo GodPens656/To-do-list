@@ -3,7 +3,12 @@ package ru.diary.compose
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -27,11 +32,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -122,6 +137,83 @@ internal fun LoadingRing(
         trackColor = LocalDiaryColors.current.text.copy(alpha = .32f),
         gapSize = 0.dp,
     )
+}
+
+@Composable
+internal fun DiaryOperationIndicator(
+    uploading: Boolean,
+    modifier: Modifier = Modifier,
+    color: Color = LocalDiaryColors.current.primary,
+    uploadHeight: Dp? = null,
+) {
+    val labelled = modifier.semantics {
+        contentDescription = if (uploading) "Синхронизация с Dropbox" else "Загрузка"
+    }
+    if (uploading) CloudUploadIndicator(labelled, color, uploadHeight)
+    else LoadingRing(labelled, color = color)
+}
+
+@Composable
+private fun CloudUploadIndicator(modifier: Modifier, color: Color, height: Dp?) {
+    val colors = LocalDiaryColors.current
+    val fill = if (LocalDiaryMotion.current) {
+        rememberInfiniteTransition(label = "Синхронизация с Dropbox").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(keyframes {
+                durationMillis = 1_750
+                0f at 120 using LinearEasing
+                1f at 1_450
+            }),
+            label = "Заполнение стрелки",
+        )
+    } else null
+
+    // The outline spans 62.6 by 40.6 units with its stroke.
+    val iconSize = if (height == null) Modifier.size(24.dp) else Modifier.size(height * (62.6f / 40.6f), height)
+    Spacer(modifier.then(iconSize).semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }
+        .drawWithCache {
+            val cloud = Path().apply {
+                moveTo(16f, 50f)
+                cubicTo(8f, 50f, 3f, 44f, 3f, 37f)
+                cubicTo(3f, 30f, 9f, 24f, 16f, 24f)
+                cubicTo(19f, 17f, 25f, 13f, 32f, 13f)
+                cubicTo(41f, 13f, 48f, 19f, 50f, 27f)
+                cubicTo(57f, 27f, 62f, 32f, 62f, 39f)
+                cubicTo(62f, 45f, 57f, 50f, 51f, 50f)
+                close()
+            }
+            val arrow = Path().apply {
+                moveTo(32f, 43f)
+                lineTo(32f, 28.5f)
+                moveTo(24f, 36.5f)
+                lineTo(32f, 28.5f)
+                lineTo(40f, 36.5f)
+            }
+            val cloudStroke = Stroke(3.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val arrowStroke = Stroke(4.3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val cloudBounds = cloud.getBounds().inflate(cloudStroke.width / 2f)
+            val arrowBounds = arrow.getBounds().inflate(arrowStroke.width / 2f)
+            val iconScale = minOf(size.width / cloudBounds.width, size.height / cloudBounds.height)
+            val iconOffset = Offset(size.width / 2f, size.height / 2f) - cloudBounds.center * iconScale
+
+            onDrawBehind {
+                withTransform({
+                    translate(iconOffset.x, iconOffset.y)
+                    scale(iconScale, iconScale, pivot = Offset.Zero)
+                }) {
+                    drawPath(cloud, colors.muted, style = cloudStroke)
+                    drawPath(arrow, colors.text.copy(alpha = .38f), style = arrowStroke)
+                    val progress = fill?.value ?: 1f
+                    if (progress > 0f) {
+                        val fillTop = arrowBounds.bottom - progress * arrowBounds.height
+                        clipRect(top = fillTop, right = cloudBounds.right, bottom = cloudBounds.bottom) {
+                            drawPath(arrow, color, style = arrowStroke)
+                        }
+                    }
+                }
+            }
+        })
 }
 
 @Composable
@@ -235,11 +327,12 @@ internal fun DiaryScreen(
     title: String,
     back: () -> Unit,
     mobile: Boolean,
+    modifier: Modifier = Modifier,
     width: Dp = 550.dp,
     trailing: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().padding(horizontal = if (mobile) 20.dp else 10.dp), contentAlignment = Alignment.TopCenter) {
+    Box(modifier.fillMaxSize().padding(horizontal = if (mobile) 20.dp else 10.dp), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = width).fillMaxWidth().fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             PageTitle(title, back, trailing)

@@ -9,9 +9,10 @@ import uuid
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 
-MAX_FILE_BYTES = 10 * 1024 * 1024
-MAX_TASK_BYTES = 20 * 1024 * 1024
-MAX_ACCOUNT_BYTES = 10 * 1024 * 1024
+ATTACHMENT_LIMIT_MB = 50
+MAX_FILE_BYTES = ATTACHMENT_LIMIT_MB * 1024 * 1024
+MAX_TASK_BYTES = MAX_FILE_BYTES
+MAX_ACCOUNT_BYTES = MAX_FILE_BYTES
 
 
 class AttachmentQuotaError(ValueError):
@@ -42,7 +43,7 @@ def validate_account_quota(previous, data):
     # Existing oversized accounts can still edit tasks and remove attachments.
     if usage > MAX_ACCOUNT_BYTES and usage > attachment_usage(previous):
         raise AttachmentQuotaError(
-            "Общий объём вложений аккаунта не должен превышать 10 МБ. "
+            f"Общий объём вложений аккаунта не должен превышать {ATTACHMENT_LIMIT_MB} МБ. "
             "Удалите ненужные вложения или выберите файлы меньшего размера."
         )
 
@@ -57,7 +58,7 @@ def make_attachment(name, content):
     if not isinstance(content, bytes):
         raise ValueError("Не удалось прочитать файл.")
     if len(content) > MAX_FILE_BYTES:
-        raise ValueError("Размер одного файла не должен превышать 10 МБ.")
+        raise ValueError(f"Размер одного файла не должен превышать {ATTACHMENT_LIMIT_MB} МБ.")
     is_image = False
     try:
         with Image.open(BytesIO(content)) as img:

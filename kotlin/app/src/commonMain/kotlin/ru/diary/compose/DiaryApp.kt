@@ -31,9 +31,20 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,6 +73,10 @@ internal class DiaryController(
         private set
     private var pendingWork by mutableIntStateOf(0)
     val busy get() = pendingWork > 0
+    var uploadPending by mutableStateOf(false)
+        private set
+    var showOfflineDialog by mutableStateOf(false)
+        private set
     var failure by mutableStateOf("")
         private set
     val firstFrameReady get() = !ready || state != null || loadingPage || failure.isNotEmpty()
@@ -130,6 +145,20 @@ internal class DiaryController(
         }
     }
 
+    suspend fun refreshUploadStatus() {
+        if (busy || !serial.tryLock()) return
+        try {
+            uploadPending = platform.call("upload_status").jsonPrimitive.boolean
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            uploadPending = false
+            println("Не удалось узнать состояние выгрузки: ${error::class.simpleName}")
+        } finally {
+            serial.unlock()
+        }
+    }
+
     private suspend fun readState(action: String, vararg fields: Pair<String, Any?>): DiaryState =
         withContext(Dispatchers.Default) { diaryJson.decodeFromJsonElement(platform.call(action, *fields)) }
 
@@ -140,6 +169,9 @@ internal class DiaryController(
     private suspend fun applyState(result: DiaryState, action: String) {
         val old = state
         state = result
+        uploadPending = result.uploadPending
+        if (!result.cloudOffline) showOfflineDialog = false
+        else if (old?.cloudOffline != true || action == "sync") showOfflineDialog = true
         if (!result.locked) {
             val reminders = result.reminders()
             if (old?.reminders() != reminders) platform.applyReminders(reminders)
@@ -175,6 +207,7 @@ internal class DiaryController(
     fun refresh() = work(showLoading = true) {
         update(if (state?.cloudConfigured == true) "sync" else "snapshot")
     }
+    fun dismissOfflineDialog() { showOfflineDialog = false }
     fun dismissAward() { if (awardQueue.isNotEmpty()) awardQueue.removeAt(0) }
     fun start() = work {
         startupAppearance = readState("startup_preferences")
@@ -250,7 +283,11 @@ internal fun rememberDiaryController(platform: DiaryPlatform): DiaryController {
 }
 
 @Composable
-internal fun DiaryApp(controller: DiaryController, onFirstFrameReady: () -> Unit = {}) {
+internal fun DiaryApp(
+    controller: DiaryController,
+    windowAppearance: @Composable () -> Unit = {},
+    onFirstFrameReady: () -> Unit = {},
+) {
     val platform = controller.platform
     val state = controller.state ?: controller.startupAppearance ?: DiaryState()
     val saveable = rememberSaveableStateHolder()
@@ -274,6 +311,12 @@ internal fun DiaryApp(controller: DiaryController, onFirstFrameReady: () -> Unit
             controller.refreshInBackground()
         }
     }
+    LaunchedEffect(controller, controller.uploadPending) {
+        while (controller.uploadPending) {
+            delay(250)
+            controller.refreshUploadStatus()
+        }
+    }
     DiaryBackHandler(platform, !controller.loadingPage &&
         (controller.routes.size > 1 || controller.editor != null || controller.alert != null || controller.image != null)) {
         controller.back()
@@ -281,6 +324,7 @@ internal fun DiaryApp(controller: DiaryController, onFirstFrameReady: () -> Unit
     if (!controller.firstFrameReady) return
     SideEffect(onFirstFrameReady)
     DiaryTheme(state, platform.mobile) {
+        windowAppearance()
         val motion = LocalDiaryMotion.current
         val screenShift = with(LocalDensity.current) { (if (platform.mobile) 24.dp else 16.dp).roundToPx() }
         CompositionLocalProvider(LocalCustomIcons provides controller.customIcons) {
@@ -318,9 +362,10 @@ internal fun DiaryApp(controller: DiaryController, onFirstFrameReady: () -> Unit
                             }
                         }
                     }
-                    if (controller.busy && !controller.loadingPage && controller.state != null &&
+                    if ((controller.busy || controller.uploadPending) && !controller.loadingPage && controller.state != null &&
                         (controller.page != "home" || controller.editor != null)) {
-                        LoadingRing(Modifier.align(Alignment.TopEnd).padding(10.dp), color = MaterialTheme.colorScheme.primary)
+                        DiaryOperationIndicator(controller.uploadPending, Modifier.align(Alignment.TopEnd).padding(10.dp),
+                            color = MaterialTheme.colorScheme.primary)
                     }
                     SnackbarHost(controller.messages, Modifier.align(Alignment.BottomCenter).padding(12.dp))
                     controller.award?.let { award ->
@@ -334,7 +379,13 @@ internal fun DiaryApp(controller: DiaryController, onFirstFrameReady: () -> Unit
                         confirmButton = { DiaryAction("Подтвердить", primary = true) { controller.alert = null; alert.accept() } },
                         dismissButton = { DiaryAction("Отмена") { controller.alert = null } })
                 }
-                controller.availableUpdate?.let { update ->
+                if (controller.showOfflineDialog && controller.alert == null && controller.image == null) {
+                    DiaryDialog(onDismissRequest = controller::dismissOfflineDialog,
+                        title = { Text("Нет подключения") },
+                        text = { Text("Не удалось подключиться к Dropbox. Дневник работает в локальном режиме. Проверьте подключение к интернету и обновите дела.") },
+                        confirmButton = { DiaryAction("OK", primary = true, onClick = controller::dismissOfflineDialog) })
+                }
+                controller.availableUpdate?.takeUnless { controller.showOfflineDialog }?.let { update ->
                     val uri = LocalUriHandler.current
                     DiaryDialog(onDismissRequest = { controller.availableUpdate = null },
                         title = { Text("Доступна новая версия") },
@@ -448,6 +499,7 @@ internal fun DiaryField(
     value: String, change: (String) -> Unit, label: String,
     modifier: Modifier = Modifier.fillMaxWidth(), multiline: Boolean = false, password: Boolean = false,
     submit: (() -> Unit)? = null, leading: DiarySymbol? = null, autofocus: Boolean = false, numeric: Boolean = false,
+    shiftEnterLineBreak: Boolean = false,
 ) {
     val colors = LocalDiaryColors.current
     val focus = remember { FocusRequester() }
@@ -459,7 +511,30 @@ internal fun DiaryField(
     val outlineWidth = if (!focused) 1.dp else if (colors.glass == "none") 2.dp else 1.5.dp
     val shape = RoundedCornerShape(12.dp)
     LaunchedEffect(autofocus) { if (autofocus) focus.requestFocus() }
-    BasicTextField(value, change, modifier.heightIn(min = 48.dp).focusRequester(focus)
+    var editingValue by remember { mutableStateOf(TextFieldValue(value)) }
+    val fieldValue = editingValue.copy(text = value)
+    SideEffect {
+        if (editingValue.selection != fieldValue.selection || editingValue.composition != fieldValue.composition) {
+            editingValue = fieldValue
+        }
+    }
+    val shortcuts = if (shiftEnterLineBreak) Modifier.onPreviewKeyEvent { event ->
+        if ((event.key != Key.Enter && event.key != Key.NumPadEnter) || !event.isShiftPressed ||
+            event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
+        ) return@onPreviewKeyEvent false
+
+        if (event.type == KeyEventType.KeyDown) {
+            val selection = fieldValue.selection
+            val next = value.replaceRange(selection.min, selection.max, "\n")
+            editingValue = TextFieldValue(next, TextRange(selection.min + 1))
+            if (next != value) change(next)
+        }
+        true
+    } else Modifier
+    BasicTextField(fieldValue, { next ->
+        editingValue = next
+        if (next.text != value) change(next.text)
+    }, modifier.then(shortcuts).heightIn(min = 48.dp).focusRequester(focus)
         .onFocusChanged { focused = it.isFocused },
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
         cursorBrush = SolidColor(colors.text), singleLine = !multiline, minLines = 1, maxLines = if (multiline) 10 else 1,

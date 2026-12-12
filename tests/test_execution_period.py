@@ -131,6 +131,48 @@ def test_create_edit_render_and_reset_period(phone):
     assert all(not field.value and not field.error for field in fields.values())
 
 
+@pytest.mark.parametrize("kind", ["tasks", "repeat_tasks", "postponed"])
+def test_important_shortcut_selects_and_saves_priority(kind):
+    front = make_front(phone=True)
+    front._update_control = Mock()
+    if kind == "tasks":
+        front.open_new_task()
+    else:
+        front.open_special_task_list(kind == "repeat_tasks")
+        if kind == "repeat_tasks":
+            front.open_repeat_dialog()
+        else:
+            front.open_postponed_dialog()
+
+    controls = list(walk_controls(front.screen_stack[-1]))
+    _, selector = fields_and_selector(front.screen_stack[-1])
+    button = next(c for c in controls if isinstance(c, ft.Button) and c.content == "Важно")
+    priority = next(c for c in controls if isinstance(c, ft.Dropdown) and c.label == "Важность дела")
+    button.on_click(None)
+    assert selector.value == "priority" and priority.value == "Важно" and button.icon
+    button.on_click(None)
+    assert selector.value == "created_date" and priority.value == "Неважно" and not button.icon
+    button.on_click(None)
+    priority.value = "Очень важно"
+    priority.on_select(None)
+    assert not button.icon
+    button.on_click(None)
+
+    if kind == "postponed":
+        planned = next(c for c in controls if isinstance(c, ft.TextField) and c.label == "Дата добавления")
+        planned.value = "15-11-2030"
+    front.libs.entry_task.value = "План"
+    front.libs.entry_task.on_submit(None)
+    if kind == "tasks":
+        task = front.back.read_tasks()[0]
+        front.open_new_task()
+        assert not button.icon and selector.value == "created_date"
+    else:
+        read = front.back2.read_repeat_tasks if kind == "repeat_tasks" else front.back2.read_postponed_tasks
+        task = read()[0][-1]
+    assert task["info_type"] == "priority" and task["priority"] == "Важно"
+
+
 def test_quick_task_group_date_and_duplicate_feedback():
     front = make_front(phone=True)
     front.show_groups()

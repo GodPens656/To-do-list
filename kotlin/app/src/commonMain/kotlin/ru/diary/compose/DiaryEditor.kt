@@ -1,6 +1,5 @@
 package ru.diary.compose
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,6 +9,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -84,6 +94,14 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
     suspend fun addFiles(files: List<LocalFile>) {
         added.addAll(files.map { file -> DraftAttachment(file, controller.platform.localAttachment(file)) })
     }
+    fun pasteAttachments() = controller.work {
+        val files = controller.platform.clipboardFiles()
+        if (files.isEmpty()) controller.notify("В буфере обмена нет файлов.")
+        else {
+            addFiles(files)
+            attachmentsOpen = true
+        }
+    }
     fun openCrop(id: String, attachment: AttachmentLink) = controller.work {
         crop = DraftCrop(id, attachment, controller.platform.attachmentFile(attachment, "preview"))
     }
@@ -138,17 +156,31 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
         }
     }
 
-    DiaryScreen(title, close, controller.platform.mobile) {
+    val desktop = !controller.platform.mobile
+    val shortcuts = if (desktop) Modifier.onPreviewKeyEvent { event ->
+        if (controller.editor !== editor || showDeadlinePicker || crop != null ||
+            event.isShiftPressed || event.isAltPressed || event.isMetaPressed
+        ) return@onPreviewKeyEvent false
+
+        when {
+            !event.isCtrlPressed && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
+                if (event.type == KeyEventType.KeyDown) save()
+                true
+            }
+            event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.V &&
+                controller.platform.hasClipboardAttachment() -> {
+                pasteAttachments()
+                true
+            }
+            else -> false
+        }
+    } else Modifier
+    DiaryScreen(title, close, controller.platform.mobile, modifier = shortcuts) {
         Column(Modifier.fillMaxWidth().weight(1f).diaryPanel(22).verticalScroll(rememberScrollState()).padding(11.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (entry == null && !note && !repeating && !postponed) {
-                val shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
-                Text("Не создавайте одинаковые дела", Modifier.fillMaxWidth()
-                    .background(colors.warningSurface, shape).border(1.dp, colors.warningBorder, shape).padding(horizontal = 16.dp, vertical = 8.dp),
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, color = colors.warning)
-            }
             Text(if (note) "Введите текст заметки" else "Введите название дела", style = MaterialTheme.typography.bodyLarge)
-            DiaryField(text, { text = it; validation = "" }, if (note) "Текст заметки" else "Название дела", multiline = true)
+            DiaryField(text, { text = it; validation = "" }, if (note) "Текст заметки" else "Название дела",
+                multiline = true, autofocus = desktop, shiftEnterLineBreak = desktop)
             Text("$length/1000 символов", Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodySmall,
                 color = if (length > 1000) colors.danger else colors.muted)
             if (duplicate) Text("В этой группе уже есть дело с таким названием.", color = colors.warning)
@@ -157,19 +189,27 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
             }
             if (!note || entry == null && groups.size > 1) Choice(if (note) "Группа заметок" else "Группа дел",
                 group, groups.map { it.id to it.name }) { group = it }
-            if (!note && !repeating && !postponed && entry == null) {
+            if (!note && entry == null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    DiaryAction("Сегодня", minHeight = 34.dp) { mode = "deadline"; deadline = today().legacyText() }
-                    DiaryAction("Дата", minHeight = 34.dp) { showDeadlinePicker = true }
-                    DiaryAction("Время", minHeight = 34.dp) {
-                        if (startDate.isBlank()) startDate = deadline.ifBlank { editor.initialDate.ifBlank { today().legacyText() } }
-                        mode = "execution_period"
-                        infoOpen = true
-                    }
-                    if (mode == "deadline" || mode == "execution_period") {
-                        SymbolButton(DiarySymbol.CLOSE, "Убрать дату и время", size = 34.dp, radius = 17.dp) {
-                            mode = "created_date"; deadline = ""; startDate = ""; startTime = ""; endTime = ""; infoOpen = false
+                    if (!repeating && !postponed) {
+                        DiaryAction("Сегодня", minHeight = 34.dp) { mode = "deadline"; deadline = today().legacyText() }
+                        DiaryAction("Дата", minHeight = 34.dp) { showDeadlinePicker = true }
+                        DiaryAction("Время", minHeight = 34.dp) {
+                            if (startDate.isBlank()) startDate = deadline.ifBlank { editor.initialDate.ifBlank { today().legacyText() } }
+                            mode = "execution_period"
+                            infoOpen = true
                         }
+                        if (mode == "deadline" || mode == "execution_period") {
+                            SymbolButton(DiarySymbol.CLOSE, "Убрать дату и время", size = 34.dp, radius = 17.dp) {
+                                mode = "created_date"; deadline = ""; startDate = ""; startTime = ""; endTime = ""; infoOpen = false
+                            }
+                        }
+                    }
+                    val important = mode == "priority" && priority == "Важно"
+                    DiaryAction("Важно", Modifier.semantics { selected = important }, primary = important, minHeight = 34.dp) {
+                        mode = if (important) "created_date" else "priority"
+                        priority = if (important) "Неважно" else "Важно"
+                        validation = ""
                     }
                 }
             }
@@ -221,13 +261,7 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                     DiaryAction("Прикрепить файл", icon = DiarySymbol.ATTACH_FILE) {
                         controller.work { controller.platform.pickFile("*/*")?.let { addFiles(listOf(it)) } }
                     }
-                    DiaryAction("Вставить из буфера", icon = DiarySymbol.CONTENT_COPY) {
-                        controller.work {
-                            val files = controller.platform.clipboardFiles()
-                            if (files.isEmpty()) controller.notify("В буфере обмена нет файлов.")
-                            addFiles(files)
-                        }
-                    }
+                    DiaryAction("Вставить из буфера", icon = DiarySymbol.CONTENT_COPY, onClick = ::pasteAttachments)
                 }
                 kept.forEach { file ->
                     val attachment = file.link(editor.section, checkNotNull(entry))

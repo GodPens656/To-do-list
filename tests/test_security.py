@@ -130,7 +130,7 @@ class SecurityUiTests(unittest.IsolatedAsyncioTestCase):
                 if web:
                     self.assertIs(front.screen_host.content, first)
                 else:
-                    self.assertIs(front.page.views[-1].controls[0], first)
+                    self.assertIs(front.wallpaper.view_controls(front.page.views[-1])[0], first)
                 # Build the dialog controls again when reopening the category.
                 front.close_page()
                 if web:
@@ -185,7 +185,7 @@ class SecurityUiTests(unittest.IsolatedAsyncioTestCase):
                     body = front.screen_host.content
                 else:
                     self.assertEqual(front.page.views[0].route, "/unlock")
-                    body = front.page.views[0].controls[0]
+                    body = front.wallpaper.view_controls(front.page.views[0])[0]
                 _, _, password, unlock, status = body.content.content.controls
                 front.update_tasks = Mock()
                 front.notification_service.start.reset_mock()

@@ -133,7 +133,8 @@ class TextLengthUITests(unittest.TestCase):
             group = next(g for g in front.back.get_groups() if g['id'] == group_id)
             column = ft.Column()
             front._append_group_row(column, group, Mock())
-            column.controls[0].controls[1].items[0].on_click(None)
+            column.controls[0].controls[0].on_click(None)
+            column.controls[0].controls[1].controls[0].on_click(None)
             self.assertEqual(front.libs.entry_task.helper, '6/100 символов')
             self.assert_rejected(front.libs.entry_task, front.libs.entry_task.on_submit, 100)
 

@@ -200,7 +200,7 @@ class TaskPresentationTests(unittest.TestCase):
         self.assertFalse(self.front.task_summary.visible)
         self.front.show_groups()
         self.front.open_group_management()
-        subtitle = self.front._groups_column.controls[0].controls[0].content.content.controls[1].controls[1]
+        subtitle = self.front._groups_column.controls[0].controls[0].content.content.content.controls[1].controls[1]
         self.assertFalse(subtitle.visible)
         self.front.current_group_id = "default"
         switch.value = True
@@ -218,7 +218,7 @@ class TaskPresentationTests(unittest.TestCase):
         self.front.back.update_group_settings("default", show_completion_counter=False)
         self.front.close_page()
         self.assertEqual(self.front.current_group_id, "default")
-        subtitle = self.front._groups_column.controls[0].controls[0].content.content.controls[1].controls[1]
+        subtitle = self.front._groups_column.controls[0].controls[0].content.content.content.controls[1].controls[1]
         self.assertFalse(subtitle.visible)
 
     def test_group_title_switch_is_independent_and_follows_its_label(self):

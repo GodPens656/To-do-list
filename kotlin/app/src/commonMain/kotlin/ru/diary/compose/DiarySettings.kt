@@ -1,5 +1,6 @@
 package ru.diary.compose
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +14,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,7 +32,8 @@ private val titles = mapOf(
     "settings" to "Настройки", "general" to "Общие настройки", "customize" to "Кастомизация",
     "notifications" to "Уведомления", "security" to "Безопасность", "account" to "Авторизация",
     "info" to "Примечания", "achievements" to "Достижения",
-    "groups" to "Группы дел и заметок", "group_new" to "Новая группа", "group_join" to "Подключить общую группу",
+    "leaderboard" to "Таблица лидеров",
+    "groups" to "Группы", "group_new" to "Новая группа", "group_join" to "Подключить общую группу",
     "special" to "Особые дела", "schedules" to "Расписания",
 )
 
@@ -38,6 +42,10 @@ internal fun SettingsPage(controller: DiaryController, state: DiaryState, page: 
     val title = titles[page] ?: if (page.startsWith("share:")) "Сделать группу общей" else "Редактирование группы"
     val mobile = controller.platform.mobile
     DiaryScreen(title, controller::back, mobile) {
+        if (page == "leaderboard") {
+            Leaderboard(controller, state, Modifier.weight(1f))
+            return@DiaryScreen
+        }
         if (page == "groups") {
             GroupsSettings(controller, state, Modifier.weight(1f))
             return@DiaryScreen
@@ -84,6 +92,7 @@ private fun SettingsCategories(controller: DiaryController, state: DiaryState) {
     CategoryRow("Уведомления", DiarySymbol.NOTIFICATIONS) { controller.open("notifications") }
     CategoryRow("Примечания", DiarySymbol.STICKY_NOTE_2) { controller.open("info") }
     CategoryRow("Достижения", DiarySymbol.EMOJI_EVENTS) { controller.open("achievements") }
+    LeaderboardLink(controller)
     CategoryRow("Игра при загрузке", DiarySymbol.SPORTS_ESPORTS) { controller.open("game") }
     DiaryAction("Назад", onClick = controller::back)
     if (state.version.isNotBlank()) Text("Версия: ${state.version}", style = MaterialTheme.typography.bodySmall)
@@ -403,6 +412,7 @@ private fun AccountSettings(controller: DiaryController, state: DiaryState) {
             }
         }
     }
+    LeaderboardLink(controller)
     CategoryExpansion("Общие группы", DiarySymbol.LINK) {
         val shared = state.groups.filter(Group::isShared)
         if (shared.isEmpty()) Text("Вы пока не подключены к общим группам.")
@@ -431,57 +441,116 @@ private fun AccountSettings(controller: DiaryController, state: DiaryState) {
 private fun GroupsSettings(controller: DiaryController, state: DiaryState, modifier: Modifier) {
     val groups = state.visibleGroups()
     val colors = LocalDiaryColors.current
-    val position = state.settings.value("action_panel_position", if (controller.platform.mobile) "bottom" else "left")
-    val toolbar: @Composable (Boolean) -> Unit = { vertical ->
-        val actions: @Composable () -> Unit = {
-            SymbolButton(DiarySymbol.ARROW_BACK, "Назад к делам", size = 48.dp, click = controller::back)
-            SymbolButton(DiarySymbol.ADD, "Новая группа", asset = "plusS", size = 48.dp, iconSize = 30.dp) { controller.open("group_new") }
-            SymbolButton(DiarySymbol.UNDO, "Отменить последнее действие", size = 48.dp, enabled = state.canUndo) { controller.perform("undo") }
-        }
-        if (vertical) Column(Modifier.width(68.dp).fillMaxHeight().diaryPanel(26, toolbar = true).padding(5.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) { actions() }
-        else Row(Modifier.fillMaxWidth().diaryPanel(26, toolbar = true).padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+    var expanded by rememberSaveable { mutableStateOf<String?>(null) }
+    var ordering by rememberSaveable { mutableStateOf(false) }
+    val tasksByGroup = remember(state.tasks) { state.tasks.groupBy(Entry::group) }
+    fun move(group: Group, steps: Int) {
+        val ids = reordered(groups.map(Group::id), group.id, steps) ?: return
+        controller.perform("reorder", "section" to "groups", "group" to null, "ids" to ids)
     }
-    Column(modifier.fillMaxWidth().diaryPanel(16).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (position == "top") toolbar(false)
-        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            if (position == "left") toolbar(true)
-            LazyColumn(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(groups, key = Group::id) { group ->
-                    val tasks = remember(state.tasks, group.id) { state.tasks.filter { it.group == group.id } }
-                    val detail = if (group.type == "notes") "Заметок: ${state.notes[group.id].orEmpty().size}"
-                        else if (tasks.isEmpty()) "Пока нет дел" else "Выполнено ${tasks.count(Entry::status)} из ${tasks.size}"
-                    val drag = Modifier.pointerInput(groups) {
-                        var dy = 0f
-                        detectDragGesturesAfterLongPress(onDragStart = { dy = 0f }, onDragEnd = {
-                            val ids = reordered(groups.map(Group::id), group.id, dragSteps(dy, 74.dp.toPx(), 24.dp.toPx()))
-                            if (ids != null) controller.perform("reorder", "section" to "groups", "group" to null, "ids" to ids)
-                        }) { change, amount -> change.consume(); dy += amount.y }
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.weight(1f).then(drag).diaryPanel(12)
-                            .clickable(enabled = !group.isShared) { controller.open("group:${group.id}") }.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            MaterialGlyph(if (group.type == "notes") DiarySymbol.NOTES else DiarySymbol.FOLDER_OPEN, 22.dp)
-                            Column(Modifier.weight(1f)) {
-                                Text(group.name, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                                if (group.showCompletionCounter) Text(detail, color = colors.muted, style = MaterialTheme.typography.bodySmall)
+    Column(modifier.fillMaxWidth().diaryPanel(16).padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (groups.size > 1) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Групп: ${groups.size}", Modifier.weight(1f).padding(start = 6.dp), color = colors.muted)
+            DiaryAction(if (ordering) "Готово" else "Порядок", icon = if (ordering) DiarySymbol.CHECK else DiarySymbol.TUNE) {
+                expanded = null
+                ordering = !ordering
+            }
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (groups.isEmpty()) item {
+                Text("Создайте группу дел или заметок либо подключите общую группу.", Modifier.padding(12.dp), color = colors.muted)
+            }
+            items(groups, key = Group::id) { group ->
+                val tasks = tasksByGroup[group.id].orEmpty()
+                val detail = if (group.type == "notes") "Заметок: ${state.notes[group.id].orEmpty().size}"
+                    else if (tasks.isEmpty()) "Пока нет дел" else "Выполнено ${tasks.count(Entry::status)} из ${tasks.size}"
+                val open = expanded == group.id
+                val drag = Modifier.pointerInput(groups) {
+                    var dy = 0f
+                    detectDragGesturesAfterLongPress(onDragStart = { dy = 0f }, onDragEnd = {
+                        move(group, dragSteps(dy, 74.dp.toPx(), 24.dp.toPx()))
+                    }) { change, amount -> change.consume(); dy += amount.y }
+                }
+                Column(Modifier.fillMaxWidth().diaryPanel(16)) {
+                    Row(Modifier.fillMaxWidth().then(drag)
+                        .clickable(enabled = !ordering && !(group.id == "default" && group.isShared), role = Role.Button) {
+                            expanded = if (open) null else group.id
+                        }.padding(horizontal = 10.dp, vertical = 8.dp).heightIn(min = 46.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(36.dp).background(colors.categoryBackground, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center) {
+                            MaterialGlyph(if (group.type == "notes") DiarySymbol.NOTES else DiarySymbol.FOLDER_OPEN,
+                                21.dp, colors.categoryIcon)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(group.name, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                            if (group.showCompletionCounter) Text(detail, color = colors.muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (ordering && groups.size > 1) {
+                            SymbolButton(DiarySymbol.KEYBOARD_ARROW_UP, "Переместить выше", enabled = groups.first() != group) { move(group, -1) }
+                            SymbolButton(DiarySymbol.EXPAND_MORE, "Переместить ниже", enabled = groups.last() != group) { move(group, 1) }
+                        } else {
+                            if (group.isShared) MaterialGlyph(DiarySymbol.LINK, 18.dp, colors.muted)
+                            if (!group.isShared || group.id != "default") {
+                                MaterialGlyph(if (open) DiarySymbol.KEYBOARD_ARROW_UP else DiarySymbol.EXPAND_MORE, 22.dp, colors.muted)
                             }
-                            if (group.isShared) MaterialGlyph(DiarySymbol.LINK, 20.dp)
-                        }
-                        var menu by remember { mutableStateOf(false) }
-                        Box {
-                            SymbolButton(DiarySymbol.MORE_VERT, "Действия с группой") { menu = true }
-                            GroupActionsMenu(controller, group, menu) { menu = false }
                         }
                     }
+                    AnimatedVisibility(open) { GroupQuickActions(controller, group) }
                 }
             }
-            if (position == "right") toolbar(true)
         }
-        if (position == "bottom") toolbar(false)
+        Row(Modifier.align(Alignment.CenterHorizontally).diaryPanel(32, toolbar = true).padding(5.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            SymbolButton(DiarySymbol.UNDO, "Отменить последнее действие", size = 44.dp, radius = 22.dp,
+                fill = Color.Transparent, enabled = state.canUndo) { controller.perform("undo") }
+            Row(Modifier.weight(1f, fill = false).heightIn(min = 46.dp).background(colors.text, CircleShape)
+                .clickable(role = Role.Button) { controller.open("group_new") }.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                MaterialGlyph(DiarySymbol.ADD, 18.dp, colors.surface)
+                Text("Новая группа", color = colors.surface, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            }
+            SymbolButton(DiarySymbol.LINK, "Подключить общую группу", size = 44.dp, radius = 22.dp,
+                fill = Color.Transparent, enabled = state.cloudConfigured) { controller.open("group_join") }
+        }
+    }
+}
+
+@Composable
+private fun GroupQuickActions(controller: DiaryController, group: Group) {
+    val colors = LocalDiaryColors.current
+    Column(Modifier.padding(horizontal = 8.dp)) {
+        HorizontalDivider(color = colors.softBorder)
+        Row(Modifier.fillMaxWidth().padding(vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!group.isShared) {
+                GroupAction("Изменить", DiarySymbol.EDIT, Modifier.weight(1f)) { controller.open("group:${group.id}") }
+                GroupAction("Поделиться", DiarySymbol.LINK, Modifier.weight(1.16f)) { controller.open("share:${group.id}") }
+            }
+            if (group.id != "default") {
+                if (group.isShared) GroupAction("Отключить", DiarySymbol.LINK, Modifier.weight(1f)) { confirmGroupRemoval(controller, group) }
+                else SymbolButton(DiarySymbol.DELETE_OUTLINE, "Удалить группу", tint = colors.danger,
+                    fill = Color.Transparent) { confirmGroupRemoval(controller, group) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupAction(label: String, icon: DiarySymbol, modifier: Modifier, click: () -> Unit) {
+    val colors = LocalDiaryColors.current
+    Row(modifier.heightIn(min = 44.dp).background(colors.categoryBackground, RoundedCornerShape(13.dp))
+        .clickable(role = Role.Button, onClick = click).padding(horizontal = 4.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (!colors.mobile) MaterialGlyph(icon, 17.dp)
+        Text(label, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+    }
+}
+
+private fun confirmGroupRemoval(controller: DiaryController, group: Group) {
+    controller.alert = Confirmation(if (group.isShared) "Отключить группу?" else "Удалить группу?", group.name) {
+        controller.perform("group_delete", "id" to group.id)
     }
 }
 
@@ -493,9 +562,7 @@ internal fun GroupActionsMenu(controller: DiaryController, group: Group, open: B
         }
         if (group.id != "default") MenuAction(if (group.isShared) "Отключить" else "Удалить", DiarySymbol.DELETE) {
             dismiss()
-            controller.alert = Confirmation(if (group.isShared) "Отключить группу?" else "Удалить группу?", group.name) {
-                controller.perform("group_delete", "id" to group.id)
-            }
+            confirmGroupRemoval(controller, group)
         }
         if (!group.isShared) MenuAction("Сделать группу общей", DiarySymbol.LINK) {
             dismiss(); controller.open("share:${group.id}")

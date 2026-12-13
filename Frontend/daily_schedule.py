@@ -176,6 +176,10 @@ class DailyTaskSchedule:
                    ])
         self.undo_button = None
         view_controls = [self.view_switch] if front.phone else [self.back_button, self.add_task_button, self.view_switch]
+        view_controls.append(ActionIconButton(
+            ft.Icons.LEADERBOARD_ROUNDED, tooltip="Таблица лидеров", icon_color=self.colors["TxtColor"],
+            on_click=lambda _: front.open_leaderboard(),
+        ))
         self.layout = _ScheduleLayout([
             ft.Container(ft.Column(toolbar, spacing=14), padding=ft.Padding.only(top=8)),
             ft.Row([*view_controls, self.status_filter], spacing=8, run_spacing=8, wrap=True),

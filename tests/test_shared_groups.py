@@ -325,6 +325,7 @@ class NativeSharedGroupTests(SharedGroupTests):
 class SharedGroupUITests(unittest.TestCase):
     def test_menu_supports_tasks_and_notes_and_shows_membership_icon(self):
         front = make_front()
+        front._update_control = Mock()
         front._open_share_group_dialog = Mock()
         group = front.back.create_group("Команда")
         notes = front.back.create_group("Заметки", group_type="notes")
@@ -332,9 +333,10 @@ class SharedGroupUITests(unittest.TestCase):
         for item in front.back.get_groups():
             front._append_group_row(rows, item, Mock())
         for row, item in zip(rows.controls, front.back.get_groups()):
-            labels = [i.content for i in row.controls[1].items]
-            self.assertIn("Сделать группу общей", labels)
-            self.assertIn("Редактировать", labels)
+            row.controls[0].on_click(None)
+            labels = [i.content for i in row.controls[1].controls if isinstance(i, ft.Button)]
+            self.assertIn("Поделиться", labels)
+            self.assertIn("Изменить", labels)
         data = front.back._load()
         for item in data["groups"]:
             item["shared_group"] = {"name": item["name"], "password": "пароль"}
@@ -343,11 +345,12 @@ class SharedGroupUITests(unittest.TestCase):
         for item in front.back.get_groups():
             front._append_group_row(rows, item, Mock())
             button, menu = rows.controls[-1].controls
-            self.assertIn(ft.Icons.LINK_ROUNDED, [c.icon for c in button.content.content.controls if isinstance(c, ft.Icon)])
-            self.assertNotIn("Сделать группу общей", [i.content for i in menu.items])
-            self.assertNotIn("Редактировать", [i.content for i in menu.items])
+            self.assertIn(ft.Icons.LINK_ROUNDED, [c.icon for c in button.content.content.content.controls if isinstance(c, ft.Icon)])
             if item["id"] != "default":
-                self.assertIn("Отключить", [i.content for i in menu.items])
+                button.on_click(None)
+                self.assertEqual(["Отключить"], [i.content for i in menu.controls])
+            else:
+                self.assertIsNone(button.on_click)
 
     def test_password_form_handles_errors_and_success_without_exposing_password(self):
         front = make_front()

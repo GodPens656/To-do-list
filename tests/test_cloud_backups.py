@@ -102,6 +102,7 @@ class BackupTests:
         cloud._upload_cv = threading.Condition()
         cloud._pending_login_password = None
         cloud._backup_checks = {}
+        cloud.leaderboard = Mock()
         cloud.disk = self.disk
         return cloud
 

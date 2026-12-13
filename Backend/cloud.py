@@ -34,6 +34,7 @@ from .crypto import (
     write_text as write_encrypted_text,
 )
 from .shared_groups import SharedGroupsMixin, personal_groups, personal_tasks
+from .leaderboard import LeaderboardMixin, PROFILE_ID
 from .timing import timed
 CLOUD_ROOT = "/For_to-do"
 BACKUP_INTERVAL = timedelta(days=7)
@@ -70,7 +71,7 @@ def _is_retryable_error(exc):
     return is_retryable_error(exc) or _is_locked_error(exc) or _is_content_length_error(exc)
 
 
-class Cloud(SharedGroupsMixin):
+class Cloud(SharedGroupsMixin, LeaderboardMixin):
 
     _connect = None
     _disk = None
@@ -97,6 +98,10 @@ class Cloud(SharedGroupsMixin):
         self._last_synced_versions = {}
         self._last_synced_versions_lock = threading.Lock()
         self._sync_lock = threading.RLock()
+        self._ranking_lock = threading.Lock()
+        self._ranking_last = None
+        self._ranking_account = None
+        self.ranking_today = date.today
         self._account_encryption = {}
         self._backup_checks = {}
         # Сохранённый вход читается до первого скачивания. Бэкап в этот
@@ -458,6 +463,8 @@ class Cloud(SharedGroupsMixin):
         # security.json. Dropbox paths are case-insensitive.
         filenames = {entry.name.casefold() for entry in self.disk.listdir(
             self.cloud_path(CLOUD_ROOT, login_password)) if entry.type == "file"}
+        # A second device can sync an existing participant without reopening the ranking.
+        self._ranking_account = self._account_key(login_password.casefold()) if PROFILE_ID in filenames else None
         paths = {key: self.cloud_path(CLOUD_ROOT, login_password, filename)
                  for key, filename in SECTION_FILENAMES.items() if filename.casefold() in filenames}
         legacy = None
@@ -773,6 +780,8 @@ class Cloud(SharedGroupsMixin):
                     self.upload(login_password)
                 elif login_password is not None:
                     self.sync_shared_groups()
+                if login_password is not None:
+                    self.leaderboard("sync", expected_account=login_password)
             except Exception as exc:
                 print(f"Ошибка фоновой выгрузки: {type(exc).__name__}")
             finally:
@@ -873,6 +882,8 @@ class Cloud(SharedGroupsMixin):
 
     def delete_account(self):
         d = self.read_user_data_text().split("~~")[0]
+        if d:
+            self.leaderboard("leave", expected_account=d)
         try:
             self.disk.remove(self.cloud_path(CLOUD_ROOT, d), permanently=True)
         except Exception:
@@ -964,5 +975,5 @@ class Cloud(SharedGroupsMixin):
         elif self.connect:
             with self.file_lock():
                 has_shared = any(g.get("shared_group") for g in self._shared_load()["groups"])
-            if has_shared:
+            if has_shared or self.guest_in_leaderboard():
                 self.request_upload("")

@@ -53,8 +53,9 @@ class DayPlannerUiTests(unittest.TestCase):
             front = make_front(phone=True, effect=effect, settings={"action_panel_position": "top"})
             front.open_group_management()
             button = front.groups_add_btn
-            self.assertIsInstance(button.content, ft.Column)
-            self.assertTrue(all(isinstance(child, ft.Control) for child in button.content.controls))
+            self.assertEqual(button.content, "Новая группа")
+            self.assertEqual(button.icon, ft.Icons.ADD_ROUNDED)
+            self.assertIs(front.groups_btns_cont.content.controls[0].controls[1], button)
             self.assertIsNotNone(button.on_click)
 
     def test_primary_actions_choose_readable_text_for_custom_accents(self):

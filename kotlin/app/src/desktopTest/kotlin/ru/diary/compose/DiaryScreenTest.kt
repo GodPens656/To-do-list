@@ -697,6 +697,48 @@ class DiaryScreenTest {
         }
     }
 
+    @Test
+    fun rendersLeaderboardAndGroupControlsAtPhoneWidths() = runBlocking {
+        val people = listOf("Алиса", "Марк", "Саша", "Елизавета", "Александр").mapIndexed { i, name ->
+            jsonObject("name" to name, "me" to (i == 4), "awards" to (14 - i), "points" to (300 - 10 * i),
+                "hints" to jsonObject("awards" to "До 4-го места — ещё 1 награда"),
+                "best" to (35 - i), "rank" to jsonObject("awards" to i + 1, "points" to i + 1, "best" to i + 1))
+        }
+        val state = fixture(true).copy(cloudConfigured = true)
+        for (width in listOf(320, 390)) {
+            for (page in listOf("leaderboard", "groups")) {
+                val response = CompletableDeferred<Unit>()
+                val controller = DiaryController(PreviewPlatform(true) {
+                    response.complete(Unit)
+                    jsonObject("data" to jsonObject("name" to "Александр", "participants" to people)).toString()
+                }, CoroutineScope(Dispatchers.Unconfined))
+                val scene = ImageComposeScene(width, 810, coroutineContext = Dispatchers.Unconfined) {
+                    DiaryTheme(state, true) { DiaryBackdrop(state.settings) { SettingsPage(controller, state, page) } }
+                }
+                try {
+                    scene.render(0).close()
+                    if (page == "leaderboard") {
+                        withTimeout(5000) {
+                            response.await()
+                            while (controller.busy) delay(5)
+                        }
+                    } else {
+                        scene.mouse(PointerEventType.Press, 105f, 230f)
+                        scene.mouse(PointerEventType.Release, 105f, 230f)
+                    }
+                    for (frame in 1..6) scene.render(frame * 60_000_000L).close()
+                    val pixels = scene.render(440_000_000L).use { it.encodeToData()!!.use { data -> data.bytes } }
+                    assertTrue(pixels.size > 4000)
+                    System.getenv("DIARY_RENDER_DIR")?.let { output ->
+                        File(output).apply { mkdirs() }.resolve("$page-$width.png").writeBytes(pixels)
+                    }
+                } finally {
+                    scene.close()
+                }
+            }
+        }
+    }
+
     private fun fixture(mobile: Boolean): DiaryState = DiaryState(
         version = "3.15.0",
         groups = listOf(Group("default", "Мои дела"), Group("work", "Работа"),

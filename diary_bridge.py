@@ -465,6 +465,11 @@ class Diary:
         }
         if command == "calendar":
             return self.calendar(**fields)
+        if command == "leaderboard":
+            from Backend.leaderboard import CONSENT
+            if not self.cloud_configured:
+                return {"name": "", "participants": [], "consent": CONSENT, "unconfigured": True}
+            return cloud.leaderboard(fields.get("operation", "open"), fields.get("name"))
         if command == "accounts":
             return self.saved_accounts()
         if command == "open_attachment":
@@ -487,7 +492,8 @@ class Diary:
         return self.snapshot()
 
     def game_record(self, streak):
-        if self.back.record_loading_game_catch(streak) and self.back.is_authenticated():
+        if self.back.record_loading_game_catch(streak) and (
+                self.back.is_authenticated() or self.cloud.guest_in_leaderboard()):
             self.cloud.alg_for_redact()
 
     def set_preferences(self, names, values):

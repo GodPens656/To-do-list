@@ -412,7 +412,7 @@ class Utils:
 
         return main
 
-    def build_shared_groups_tile(self, page):
+    def build_shared_groups_tile(self, page, on_connected=None):
         name = ft.TextField(label="Название общей группы", color=self.TxtColor)
         password = ft.TextField(label="Пароль общей группы", password=True,
                                 can_reveal_password=True, color=self.TxtColor)
@@ -443,6 +443,8 @@ class Utils:
                 refresh_memberships()
                 status.value = "Общая группа подключена. Она доступна в списке групп."
                 status.color = self.TxtColor
+                if on_connected:
+                    on_connected()
             except ValueError as exc:
                 status.value = str(exc)
                 status.color = ft.Colors.RED
@@ -455,6 +457,9 @@ class Utils:
             page.update()
 
         connect.on_click = password.on_submit = join
+        if on_connected:
+            return ft.Column([name, password, ft.Row([connect, progress], wrap=True), status],
+                             spacing=14, tight=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         refresh_memberships()
         return self.libs.create_style_expansion_category(
             ft.Icons.LINK_ROUNDED, "Общие группы",
@@ -549,6 +554,7 @@ class Utils:
             content=ft.Row([btn_login, btn_for_register]),
         )
 
+        leaders = self.libs.create_style_category_button(ft.Icons.LEADERBOARD_ROUNDED, "Таблица лидеров")
         auth_accounts_tile = self.libs.create_style_expansion_category(
             ft.Icons.ACCOUNT_CIRCLE_ROUNDED,
             'Авторизованные аккаунты',
@@ -566,6 +572,7 @@ class Utils:
                     ent_with_password,
                     cont_with_auth,
                     auth_accounts_tile,
+                    leaders,
                     self.build_shared_groups_tile(page),
                     LlblT0,
                     LlblT,
@@ -583,6 +590,7 @@ class Utils:
             "Password": ent_with_password,
             "Cancel": btn_cancel,
             "Login_act": btn_login,
+            "Leaderboard": leaders,
             "Register_act": btn_for_register,
         }
         return itog

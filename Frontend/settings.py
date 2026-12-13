@@ -166,6 +166,7 @@ class Utils2:
         btn_achievements = self.libs.create_style_category_button(
             ft.Icons.EMOJI_EVENTS_ROUNDED, 'Достижения'
         )
+        btn_leaders = self.libs.create_style_category_button(ft.Icons.LEADERBOARD_ROUNDED, "Таблица лидеров")
         btn_loading_game = self.libs.create_style_category_button(
             ft.Icons.SPORTS_ESPORTS_ROUNDED, 'Игра при загрузке'
         )
@@ -187,6 +188,7 @@ class Utils2:
                     btn_notifications,
                     primechanya_btn,
                     btn_achievements,
+                    btn_leaders,
                     btn_loading_game,
                     btn_nazad,
                     ft.Text(
@@ -201,6 +203,7 @@ class Utils2:
         # controls, this reads current settings on every visit.
         dialogs = {
             'achievements': {'button': btn_achievements},
+            'leaderboard': {'button': btn_leaders},
             'loading_game': {'button': btn_loading_game},
             'schedule': {'button': btn_schedule},
             'security': {'button': btn_security},

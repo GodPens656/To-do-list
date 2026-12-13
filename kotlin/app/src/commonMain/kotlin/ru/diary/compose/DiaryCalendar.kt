@@ -145,6 +145,9 @@ internal fun CalendarPage(controller: DiaryController, state: DiaryState, startM
                                 DiaryAction("Добавить дело", icon = DiarySymbol.ADD, primary = true, minHeight = 34.dp) { openNew() }
                             }
                             ScheduleSegments("Список", "Таблица", table, compact) { table = it }
+                            SymbolButton(DiarySymbol.EMOJI_EVENTS, "Таблица лидеров", radius = 20.dp) {
+                                controller.open("leaderboard")
+                            }
                             Box(if (compact) Modifier.fillMaxWidth() else Modifier.width(250.dp)) {
                                 Choice("Дополнительный фильтр", status, taskStatusOptions) { status = it }
                             }

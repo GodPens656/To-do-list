@@ -87,7 +87,7 @@ class NativeServicesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.page.services, [])
         self.run_task.assert_not_called()
         self.update_tasks.assert_not_called()
-        body = self.root.controls[0]
+        body = front.wallpaper.view_controls(self.root)[0]
         _, _, password, unlock, _ = body.content.content.controls
         password.value = "password"
         with patch.object(front.back2, "verify_app_password", return_value=True):

@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from time import monotonic
 
 import flet as ft
-from .controls import LazyListView
+from .controls import ActionIconButton, LazyListView
 from .dayplanner import PlannerHost, contrast_color
 from Backend.app_paths import get_assets_dir
 from Backend.core import Backend
@@ -157,6 +157,7 @@ class Front(NotesMixin, ReorderingMixin):
         )
 
         self.back.on_data_change = self._on_data_change
+        self.cloud.ranking_today = lambda: local_today(self.web, self.page)
         self.back.on_achievements_change = self._on_achievements_change
 
         """Фоновое автообновление дел из облака раз в 10 минут"""
@@ -1632,6 +1633,7 @@ class Front(NotesMixin, ReorderingMixin):
         )
         btn_login = widgets["Login_act"]
         btn_register = widgets["Register_act"]
+        widgets["Leaderboard"].on_click = self.open_leaderboard
         login = widgets["Login"]
         password = widgets["Password"]
         cancel = widgets["Cancel"]
@@ -1676,6 +1678,7 @@ class Front(NotesMixin, ReorderingMixin):
         special["button"].on_click = lambda e: self.open_special_tasks()
         dialogs["schedule"]["button"].on_click = lambda e: self.open_schedule()
         dialogs["achievements"]["button"].on_click = lambda e: self.open_achievements()
+        dialogs["leaderboard"]["button"].on_click = self.open_leaderboard
         dialogs["loading_game"]["button"].on_click = lambda e: self.open_loading_game()
 
         # «Управление делами» и «Общие настройки» теперь ExpansionTile:
@@ -1716,6 +1719,13 @@ class Front(NotesMixin, ReorderingMixin):
                 self.modified_dialog, self.settings_cont,
                 self.utils2.only_current_group_checkbox,
             )
+
+    def open_leaderboard(self, _=None):
+        from .leaderboard import LeaderboardView
+        view = LeaderboardView(self)
+        self.open_modified_dialog2(view.header, view.content, view.back)
+        view.screen = self.modified_dialog2
+        self.page.run_task(view.load)
 
     def open_achievements(self):
         from .achievements import AchievementsView
@@ -2325,7 +2335,7 @@ class Front(NotesMixin, ReorderingMixin):
                 self.page,
             )
             return False
-        if improved and self.back.is_authenticated():
+        if improved and (self.back.is_authenticated() or self.cloud.guest_in_leaderboard() is True):
             self.cloud.alg_for_redact()
         return True
 
@@ -2771,6 +2781,12 @@ class Front(NotesMixin, ReorderingMixin):
                 scroll=ft.ScrollMode.AUTO, spacing=10, expand=True,
                 build_controls_on_demand=True)
             header = self.libs.create_style_header("Управление группами", on_back=self.close_page)
+            self._group_ordering = False
+            self._order_button = ActionIconButton(
+                ft.Icons.SWAP_VERT_ROUNDED, tooltip="Порядок групп", icon_color=self.TxtColor,
+                on_click=self._toggle_group_order,
+            )
+            header.content.controls.append(self._order_button)
             self._groups_screen = self._build_groups_body(header, self._groups_column)
 
         self._refresh_group_management()
@@ -2793,6 +2809,7 @@ class Front(NotesMixin, ReorderingMixin):
         self._ensure_current_group()
         self._refresh_group_tabs()
         self._groups_column.controls.clear()
+        self._expanded_group = None
         counts = self._group_task_counts()
         for group in self._visible_groups(self.back.get_groups()):
             self._append_group_row(self._groups_column, group,
@@ -2821,24 +2838,21 @@ class Front(NotesMixin, ReorderingMixin):
             actions, self.groups_progress_cont,
         ], spacing=0), bgcolor=self.libs.ContBgColor,
             border=ft.Border.all(1, self.libs.colors["SoftBorderColor"]),
-            border_radius=16, padding=6)
-        floating = self.phone and self.libs.glass_mobile and self.action_panel_position == "bottom"
-        if self.phone:
-            labels = ["Назад", "Отмена"] if floating else ["Назад", "Добавить", "Отмена"]
-            self.libs.style_glass_toolbar(self.groups_btns_cont, actions, labels=labels)
-        elif self.libs.glass_toolbar:
+            border_radius=32, padding=6)
+        if self.libs.glass or self.libs.glass_toolbar:
             self.libs.style_glass_toolbar_surface(self.groups_btns_cont)
-        if floating:
-            body = self.libs.build_glass_body(
-                main, self.groups_add_btn, self.groups_btns_cont, scrollable=groups_column)
+        self.groups_progress_cont.padding = ft.Padding.only(left=20, right=20)
+        self.groups_btns_cont.height = 64
+        self.groups_btns_cont.content.tight = True
+        if self.phone:
+            main.expand = None
+            main.left = main.top = main.right = main.bottom = 0
+            groups_column.padding = ft.Padding.only(bottom=100)
+            body = ft.Stack([
+                main, ft.Container(content=self.groups_btns_cont, left=8, right=8, bottom=12),
+            ], fit=ft.StackFit.EXPAND, expand=True)
         else:
-            self.libs.configure_action_panel(
-                self.groups_btns_cont, actions, self.action_panel_position,
-                progress=self.groups_progress_cont)
-            # The outer panel receives a bounded height from this screen.
-            main.content = self.libs.dock_action_panel(
-                self.libs.host(content=groups_column, expand=True),
-                self.groups_btns_cont, self.action_panel_position, scrollable=groups_column)
+            main.content.controls.append(ft.Row([self.groups_btns_cont], alignment=ft.MainAxisAlignment.CENTER))
             body = main
         top_padding = self.libs.height_for_dlg_spacer + 10 if self.phone and not self.web else 0
         frame = self.libs.host(content=ft.Column([
@@ -2851,40 +2865,39 @@ class Front(NotesMixin, ReorderingMixin):
         return self.libs.host(content=frame, alignment=ft.Alignment.TOP_CENTER, expand=True)
 
     def _build_group_actions(self):
-        create = self.libs.create_style_button("Новая группа", ft.Icons.ADD_ROUNDED)
-        # В прокручиваемой строке кнопка должна занимать свою ширину:
-        # Expanded несовместим с неограниченной шириной содержимого.
-        create.expand = None
-        create.on_click = self._open_create_group
-        floating = self.phone and self.libs.glass_mobile and self.action_panel_position == "bottom"
-        if self.libs.glass_mobile or self.action_panel_position in {"left", "right"}:
-            create = self.libs.build_button_with_image(
-                "plusS", "Новая группа", size=30 if self.phone else 42, compact=False)
-            create.on_click = self._open_create_group
-            create.width = create.height = 56
-            if self.phone and self.libs.glass:
-                self.libs.style_glass_add_button(create)
-        self.groups_add_btn = create
-        back = self.libs.build_button_with_image("nazad", "Назад к делам", compact=False)
-        back.on_click = self.close_page
-        controls = [back] if floating else [back, create]
-        for icon, label, handler in (
-            ("undo", "Отменить последнее действие", self.undo_last_action),
-        ):
-            button = self.libs.build_button_with_image(icon, label, compact=False)
-            button.on_click = handler
-            if icon == 'undo':
-                self.groups_undo_btn = button
-                button.disabled = not self.back.can_undo()
-            controls.append(button)
-        if not self.phone and self.action_panel_position in {"left", "right"}:
-            for button in controls:
-                button.width = button.height = 56
-        return ft.Row(
-            controls,
-            spacing=6,
-            scroll=ft.ScrollMode.AUTO if self.phone else None,
+        self.groups_undo_btn = ActionIconButton(
+            ft.Icons.UNDO_ROUNDED, tooltip="Отменить последнее действие", icon_color=self.TxtColor,
+            disabled=not self.back.can_undo(), on_click=self.undo_last_action, width=44, height=44,
         )
+        self.groups_add_btn = self.libs.create_style_button("Новая группа", ft.Icons.ADD_ROUNDED, primary=True)
+        self.groups_add_btn.height = 46
+        self.groups_add_btn.expand = True if self.phone else None
+        self.groups_add_btn.style.padding = ft.Padding.symmetric(horizontal=8, vertical=4)
+        self.groups_add_btn.on_click = self._open_create_group
+        join = ActionIconButton(ft.Icons.LINK_ROUNDED, tooltip="Подключить общую группу", icon_color=self.TxtColor,
+                                on_click=self._open_join_group, width=44, height=44)
+        return ft.Row([self.groups_undo_btn, self.groups_add_btn, join], spacing=4, tight=not self.phone,
+                      alignment=ft.MainAxisAlignment.CENTER)
+
+    def _open_join_group(self, _):
+        header = self.libs.create_style_header("Подключить общую группу")
+        back = self.libs.create_style_button("Назад")
+        tile = self.utils.build_shared_groups_tile(self.page, on_connected=self._finish_group_edit)
+        self.open_modified_dialog(header, self.libs.create_style_cont([tile, back], framed=True), back)
+
+    def _toggle_group_order(self, _):
+        self._group_ordering = not self._group_ordering
+        self._order_button.icon = ft.Icons.CHECK_ROUNDED if self._group_ordering else ft.Icons.SWAP_VERT_ROUNDED
+        self._order_button.tooltip = "Готово" if self._group_ordering else "Порядок групп"
+        self._refresh_group_management()
+
+    def _move_group(self, group_id, direction):
+        ids = [row.key for row in self._group_reorder_items()]
+        index = ids.index(group_id)
+        destination = index + direction
+        if 0 <= destination < len(ids):
+            ids.insert(destination, ids.pop(index))
+            self._save_group_order(ids)
 
     def _group_task_counts(self):
         counts = {}
@@ -2893,7 +2906,7 @@ class Front(NotesMixin, ReorderingMixin):
             counts[task.get("group", "default")] = (total + 1, done + bool(task.get("status")))
         return counts
 
-    def _group_menu_actions(self, group, refresh_groups):
+    def _group_handlers(self, group, refresh_groups):
         """Общие действия для меню управления группой и ПКМ по вкладке."""
         group_id = group["id"]
         group_name = group["name"]
@@ -2929,6 +2942,11 @@ class Front(NotesMixin, ReorderingMixin):
                 if not self.web:
                     self.page.update()
 
+        return edit_group, delete_group
+
+    def _group_menu_actions(self, group, refresh_groups):
+        edit_group, delete_group = self._group_handlers(group, refresh_groups)
+        group_id = group["id"]
         return edit_group, [
             *([] if group.get("is_shared") else [
                 ft.PopupMenuItem(content="Редактировать", icon=ft.Icons.EDIT_ROUNDED,
@@ -2951,17 +2969,59 @@ class Front(NotesMixin, ReorderingMixin):
         group_id = group["id"]
         group_name = group["name"]
         is_notes = group.get('type') == 'notes'
-        edit_group, items = self._group_menu_actions(group, refresh_groups)
-        menu = ft.PopupMenuButton(
-            icon=ft.Icons.MORE_VERT,
-            icon_color=self.libs.colors["MutedColor"],
-            tooltip="Действия с группой",
-            items=items,
-        )
+        shared = group.get("is_shared")
+        can_expand = not shared or group_id != "default"
+        ordering = getattr(self, "_group_ordering", False)
+        actions = ft.Row(visible=False, wrap=True, spacing=6, run_spacing=6,
+                         alignment=ft.MainAxisAlignment.CENTER)
+        arrow = ft.Icon(ft.Icons.EXPAND_MORE_ROUNDED, color=self.libs.colors["MutedColor"], visible=can_expand)
+
+        def confirm(handler, disconnect):
+            def accept(e):
+                self.page.pop_dialog()
+                handler(e)
+
+            title = "Отключить группу?" if disconnect else "Удалить группу?"
+            self.page.show_dialog(self.libs.prepare(ft.AlertDialog(
+                title=self.libs.create_dialog_title(title), content=ft.Text(group_name),
+                actions=[ft.TextButton("Отмена", on_click=lambda _: self.page.pop_dialog()),
+                         ft.TextButton("Отключить" if disconnect else "Удалить", on_click=accept)],
+            )))
+
+        def toggle(_):
+            previous = getattr(self, "_expanded_group", None)
+            if previous and previous is not row:
+                previous.controls[1].visible = False
+                previous._group_arrow.icon = ft.Icons.EXPAND_MORE_ROUNDED
+            if not actions.controls:
+                edit, delete = self._group_handlers(group, refresh_groups)
+
+                def add(label, icon, handler):
+                    button = self.libs.create_style_button(label, None if self.phone else icon)
+                    button.style.padding = ft.Padding.symmetric(horizontal=10, vertical=6)
+                    button.on_click = handler
+                    actions.controls.append(button)
+
+                if not shared:
+                    add("Изменить", ft.Icons.EDIT_ROUNDED, edit)
+                    add("Поделиться", ft.Icons.LINK_ROUNDED, lambda _: self._open_share_group_dialog(group))
+                if group_id != "default":
+                    if shared:
+                        add("Отключить", ft.Icons.LINK_OFF_ROUNDED, lambda _: confirm(delete, True))
+                    else:
+                        actions.controls.append(ActionIconButton(
+                            ft.Icons.DELETE_OUTLINE_ROUNDED, tooltip="Удалить группу", icon_color=ft.Colors.RED,
+                            on_click=lambda _: confirm(delete, False),
+                        ))
+            actions.visible = not actions.visible
+            arrow.icon = ft.Icons.KEYBOARD_ARROW_UP_ROUNDED if actions.visible else ft.Icons.EXPAND_MORE_ROUNDED
+            self._expanded_group = row if actions.visible else None
+            self._update_control(groups_column)
         total, done = (counts if counts is not None else self._group_task_counts()).get(group_id, (0, 0))
         subtitle = (f"Заметок: {group.get('note_count', 0)}" if is_notes else
                     f"Выполнено {done} из {total}" if total else "Пока нет дел")
-        group_btn = self.libs.create_style_button(group_name)
+        group_btn = ft.Container(border_radius=16, padding=10, ink=True,
+                                 on_click=toggle if not ordering and can_expand else None)
         group_btn.content = ft.Row([
             ft.Container(
                 content=ft.Icon(ft.Icons.NOTES_ROUNDED if is_notes else ft.Icons.FOLDER_OPEN_ROUNDED,
@@ -2975,15 +3035,17 @@ class Front(NotesMixin, ReorderingMixin):
                         size=self.libs.text_size(12), color=self.libs.colors["MutedColor"],
                         visible=group.get("show_completion_counter", True)),
             ], spacing=4, expand=True, tight=True),
-            *([ft.Icon(ft.Icons.LINK_ROUNDED, size=20, color=self.libs.FletIconColor,
-                       tooltip="Подключена общая группа")]
-              if group.get("is_shared") else []),
-        ], spacing=12)
-        group_btn.style.padding = 14
-        group_btn.expand = True
-        group_btn.on_click = None if group.get("is_shared") else edit_group
-        group_btn.tooltip = None if group.get("is_shared") else "Редактировать группу"
-        row = ft.Row([group_btn, menu], key=group_id)
+            *([ft.Icon(ft.Icons.LINK_ROUNDED, size=18, color=self.libs.FletIconColor,
+                       tooltip="Подключена общая группа")] if group.get("is_shared") else []),
+            *([ActionIconButton(ft.Icons.KEYBOARD_ARROW_UP_ROUNDED, tooltip="Выше",
+                                on_click=lambda _: self._move_group(group_id, -1)),
+               ActionIconButton(ft.Icons.KEYBOARD_ARROW_DOWN_ROUNDED, tooltip="Ниже",
+                                on_click=lambda _: self._move_group(group_id, 1))] if ordering else [arrow]),
+        ], spacing=8)
+        row = ft.Column([group_btn, actions], key=group_id, spacing=2,
+                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        row._group_arrow = arrow
+        group_btn.bgcolor = self.libs.BtnColor
         self._bind_group_reordering(row, group_btn)
         groups_column.controls.append(row)
 

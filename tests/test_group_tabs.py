@@ -144,13 +144,21 @@ class GroupTabsTests(unittest.TestCase):
         front.group_settings_btn.on_click(None)
         self.assertEqual(front.screen_stack, [front.main_cont, front._groups_screen])
         row = front._groups_column.controls[1]
-        row.controls[1].items[0].on_click(None)
+        self.assertFalse(row.controls[1].visible)
+        row.controls[0].on_click(None)
+        self.assertTrue(row.controls[1].visible)
+        row.controls[1].controls[0].on_click(None)
         front.libs.entry_task.value = "Проекты"
         front.libs.entry_task.on_submit(None)
         self.assertIs(front.screen_stack[-1], front._groups_screen)
         self.assertEqual(front.current_group_id, group_id)
         self.assertEqual(front.task_heading.value, "Проекты")
-        front._groups_column.controls[1].controls[1].items[1].on_click(None)
+        row = front._groups_column.controls[1]
+        row.controls[0].on_click(None)
+        self.assertEqual(row.controls[1].controls[1].content, "Поделиться")
+        row.controls[1].controls[-1].on_click(None)
+        self.assertEqual(front.current_group_id, group_id)
+        front.page.show_dialog.call_args.args[0].actions[-1].on_click(None)
         self.assertEqual(front.current_group_id, ALL_TASKS_GROUP_ID)
         self.assertNotIn(group_id, [tab.data for tab in front.group_tab_bar.tabs])
         front.groups_undo_btn.on_click(None)
@@ -171,6 +179,26 @@ class GroupTabsTests(unittest.TestCase):
         self.assertEqual(len(front._groups_column.controls), 2)
         front.close_page()
         self.assertEqual(front.task_heading.value, "Из настроек")
+
+    def test_quick_actions_expand_one_group_and_reorder_with_arrows(self):
+        front = make_front(phone=True)
+        work = front.back.create_group("Работа")
+        front.show_groups()
+        front.open_group_management()
+        front._update_control = Mock()
+        first, second = front._groups_column.controls
+        first.controls[0].on_click(None)
+        second.controls[0].on_click(None)
+        self.assertFalse(first.controls[1].visible)
+        self.assertTrue(second.controls[1].visible)
+        front._order_button.on_click(None)
+        front._groups_column.controls[1].controls[0].content.content.controls[-2].on_click(None)
+        self.assertEqual([row.key for row in front._groups_column.controls], [work, "default"])
+        front._order_button.on_click(None)
+        front.groups_btns_cont.content.controls[0].controls[2].on_click(None)
+        self.assertIs(front.screen_stack[-1], front.modified_dialog)
+        front.close_page()
+        self.assertIs(front.screen_stack[-1], front._groups_screen)
 
     def test_native_switching_keeps_one_root_view_and_back_returns_from_management(self):
         async def exercise():

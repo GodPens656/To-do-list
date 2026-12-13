@@ -1173,6 +1173,11 @@ class Utils2:
 
         dialog_animations.on_change = change_dialog_animations
 
+        dropbox_warning = ft.Switch(value=sets["show_dropbox_offline_warning"])
+        dropbox_warning.on_change = lambda _: self.back2.redact_setting(
+            "show_dropbox_offline_warning", dropbox_warning.value
+        )
+
         def position_selector(setting, label, options):
             control = ft.Dropdown(
                 label=label, value=sets[setting],
@@ -1527,6 +1532,10 @@ class Utils2:
                         "Отключение анимации открытия окон улучшает производительность.",
                         color=self.TxtColor, size=self.libs.text_size(12), opacity=0.65,
                     ),
+                    ft.Row([
+                        ft.Text("Предупреждать, если Dropbox недоступен", color=self.TxtColor, expand=True),
+                        dropbox_warning,
+                    ]),
                     ft.Divider(color=self.BorderColor),
                     action_position,
                     group_position,

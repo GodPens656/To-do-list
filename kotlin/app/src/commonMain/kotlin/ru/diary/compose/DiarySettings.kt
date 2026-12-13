@@ -235,6 +235,9 @@ private fun Customize(controller: DiaryController, state: DiaryState) {
     HorizontalDivider(color = colors.softBorder)
     SettingSwitch("Анимации интерфейса", settings.flag("dialog_animations", true)) { controller.settings("dialog_animations", it) }
     Text("Отключение анимации открытия окон улучшает производительность.", color = colors.muted, style = MaterialTheme.typography.bodySmall)
+    SettingSwitch("Предупреждать, если Dropbox недоступен", settings.flag(SHOW_DROPBOX_OFFLINE_WARNING, true)) {
+        controller.settings(SHOW_DROPBOX_OFFLINE_WARNING, it)
+    }
     HorizontalDivider(color = colors.softBorder)
     Choice("Положение панели кнопок", settings.value("action_panel_position", "left"), panelPositions) {
         controller.settings("action_panel_position", it)

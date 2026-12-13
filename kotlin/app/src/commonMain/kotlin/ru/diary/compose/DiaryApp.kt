@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -170,8 +171,11 @@ internal class DiaryController(
         val old = state
         state = result
         uploadPending = result.uploadPending
-        if (!result.cloudOffline) showOfflineDialog = false
-        else if (old?.cloudOffline != true || action == "sync") showOfflineDialog = true
+        if (!result.cloudOffline || !result.settings.flag(SHOW_DROPBOX_OFFLINE_WARNING, true)) {
+            showOfflineDialog = false
+        } else if (result.uploadBlocked || old?.cloudOffline != true || action == "sync") {
+            showOfflineDialog = true
+        }
         if (!result.locked) {
             val reminders = result.reminders()
             if (old?.reminders() != reminders) platform.applyReminders(reminders)
@@ -207,7 +211,10 @@ internal class DiaryController(
     fun refresh() = work(showLoading = true) {
         update(if (state?.cloudConfigured == true) "sync" else "snapshot")
     }
-    fun dismissOfflineDialog() { showOfflineDialog = false }
+    fun dismissOfflineDialog(hideFutureWarnings: Boolean = false) {
+        showOfflineDialog = false
+        if (hideFutureWarnings) settings(SHOW_DROPBOX_OFFLINE_WARNING, false)
+    }
     fun dismissAward() { if (awardQueue.isNotEmpty()) awardQueue.removeAt(0) }
     fun start() = work {
         startupAppearance = readState("startup_preferences")
@@ -380,10 +387,7 @@ internal fun DiaryApp(
                         dismissButton = { DiaryAction("Отмена") { controller.alert = null } })
                 }
                 if (controller.showOfflineDialog && controller.alert == null && controller.image == null) {
-                    DiaryDialog(onDismissRequest = controller::dismissOfflineDialog,
-                        title = { Text("Нет подключения") },
-                        text = { Text("Не удалось подключиться к Dropbox. Дневник работает в локальном режиме. Проверьте подключение к интернету и обновите дела.") },
-                        confirmButton = { DiaryAction("OK", primary = true, onClick = controller::dismissOfflineDialog) })
+                    DropboxOfflineDialog(controller::dismissOfflineDialog)
                 }
                 controller.availableUpdate?.takeUnless { controller.showOfflineDialog }?.let { update ->
                     val uri = LocalUriHandler.current
@@ -399,6 +403,31 @@ internal fun DiaryApp(
             }
         }
     }
+}
+
+@Composable
+private fun DropboxOfflineDialog(dismiss: (Boolean) -> Unit) {
+    var hideFutureWarnings by remember { mutableStateOf(false) }
+    val close = { dismiss(hideFutureWarnings) }
+    DiaryDialog(
+        onDismissRequest = close,
+        title = { Text("Нет подключения к Dropbox") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Изменения сохраняются локально. Проверьте подключение к интернету и обновите дела.")
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(hideFutureWarnings, role = Role.Checkbox) { hideFutureWarnings = it },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(hideFutureWarnings, onCheckedChange = null)
+                    Text("Больше не показывать")
+                }
+            }
+        },
+        confirmButton = { DiaryAction("OK", primary = true, onClick = close) },
+    )
 }
 
 @Composable

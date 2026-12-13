@@ -29,12 +29,15 @@ class SettingsStorageTests(unittest.TestCase):
                     back = self.make_backend(path)
                     back.set_default_settings()
                     back.redact_setting("theme_style", "nord")
+                    self.assertTrue(back.read_settings()["show_dropbox_offline_warning"])
+                    back.redact_setting("show_dropbox_offline_warning", False)
                     self.assertIn("theme_style: nord\n", path.read_text(encoding="utf-8"))
                     self.assertIn("custom_setting: Настройки вручную\n", path.read_text(encoding="utf-8"))
 
                     reopened = self.make_backend(path)
                     reopened.set_default_settings()
                     self.assertEqual(reopened.read_settings()["theme_style"], "nord")
+                    self.assertFalse(reopened.read_settings()["show_dropbox_offline_warning"])
                     self.assertFalse(is_encrypted(path.read_bytes()))
 
     def test_encrypted_settings_are_migrated_without_changing_contents(self):

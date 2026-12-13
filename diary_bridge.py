@@ -105,7 +105,13 @@ class Diary:
         self.icon_revision = int(self.extended.has_custom_icon_pack())
         self.locked = self.extended.read_settings()["password_enabled"]
         self.started = False
+        self.upload_blocked = False
+        if self.cloud_configured:
+            self.cloud.set_upload_unavailable_callback(self._mark_upload_blocked)
         self.back.on_data_change = self.cloud.alg_for_redact
+
+    def _mark_upload_blocked(self):
+        self.upload_blocked = True
 
     def refresh(self, cloud=False):
         from Backend.dropbox_disk import DropboxDiskError
@@ -171,7 +177,7 @@ class Diary:
         for group in groups:
             group["default_filter"] = self.back.get_group_default_filter(group["id"])
         account = self.cloud.read_user_data_text().split("~~")
-        return {
+        state = {
             "version": APP_VERSION,
             "usage_notes": USAGE_NOTES,
             "icon_revision": self.icon_revision,
@@ -189,8 +195,11 @@ class Diary:
             "cloud_configured": self.cloud_configured,
             "cloud_connected": self.cloud_configured and self.cloud.connect,
             "upload_pending": self.cloud.upload_pending,
+            "upload_blocked": self.upload_blocked,
             "can_undo": self.back.can_undo(),
         }
+        self.upload_blocked = False
+        return state
 
     def calendar(self, start, end, group=None):
         from Backend.core import local_today

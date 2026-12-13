@@ -74,11 +74,14 @@ internal data class DiaryState(
     @SerialName("cloud_configured") val cloudConfigured: Boolean = false,
     @SerialName("cloud_connected") val cloudConnected: Boolean? = null,
     @SerialName("upload_pending") val uploadPending: Boolean = false,
+    @SerialName("upload_blocked") val uploadBlocked: Boolean = false,
     @SerialName("can_undo") val canUndo: Boolean = false,
     @SerialName("icon_revision") val iconRevision: Int = 0,
 ) {
     val cloudOffline get() = !locked && cloudConfigured && cloudConnected == false
 }
+
+internal const val SHOW_DROPBOX_OFFLINE_WARNING = "show_dropbox_offline_warning"
 
 internal fun JsonObject.value(key: String, fallback: String = "") =
     (get(key) as? JsonPrimitive)?.contentOrNull ?: fallback

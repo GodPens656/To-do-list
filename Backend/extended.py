@@ -343,6 +343,7 @@ class Backend2:
             "animated_wallpaper": "waves",
             "wallpaper_intensity": "60",
             "dialog_animations": "False" if self.web else "True",
+            "show_dropbox_offline_warning": "True",
             "action_panel_position": normalize_action_panel_position(None, phone=getattr(self, "phone", False)),
             "group_panel_position": "top",
             "font_family": "default",
@@ -415,6 +416,7 @@ class Backend2:
             "animated_wallpaper",
             "wallpaper_intensity",
             "dialog_animations",
+            "show_dropbox_offline_warning",
             "action_panel_position",
             "group_panel_position",
             "font_family",
@@ -573,6 +575,7 @@ class Backend2:
             'dialog_animations': self._to_bool(settings.get(
                 "dialog_animations", "False" if self.web else "True"
             )),
+            'show_dropbox_offline_warning': self._to_bool(settings.get("show_dropbox_offline_warning", "True")),
             'action_panel_position': normalize_action_panel_position(
                 settings.get("action_panel_position"), phone=getattr(self, "phone", False)
             ),
@@ -870,7 +873,8 @@ class Backend2:
             data = self._load_schedule_templates("repeat_tasks")
             tasks = self._due_repeat_tasks(data, today)
             self._save_scheduled_tasks(data, tasks, today)
-        self.cloud.alg_for_redact()
+        if tasks or self.cloud.connect:
+            self.cloud.alg_for_redact()
         return tasks, today.strftime('%d-%m-%Y')
 
     def _due_repeat_tasks(self, data, today):
@@ -1095,7 +1099,8 @@ class Backend2:
             data = self._load_schedule_templates("postponed")
             tasks = self._due_postponed_tasks(data, today)
             self._save_scheduled_tasks(data, ((name, group, meta) for name, _, group, meta in tasks), today)
-        self.cloud.alg_for_redact()
+        if tasks or self.cloud.connect:
+            self.cloud.alg_for_redact()
         return tasks
 
     def _due_postponed_tasks(self, data, today):

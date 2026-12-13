@@ -187,6 +187,10 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
         """Регистрирует callback для показа/скрытия индикатора выгрузки."""
         self._upload_state_callback = callback
 
+    def set_upload_unavailable_callback(self, callback):
+        """Регистрирует уведомление о выгрузке, пропущенной без подключения."""
+        self._upload_unavailable_callback = callback
+
     @property
     def upload_pending(self):
         with self._upload_cv:
@@ -968,12 +972,18 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
         каждая выгрузка сама решает, какие из 4 файлов секций реально
         поменялись, и отправляет в облако только их.
         """
-        if self.check_user_data():
-            if self.connect:
-                a = self.read_user_data_text().split("~~")
-                self.request_upload(a[0])
-        elif self.connect:
+        connected = self.connect
+        on_unavailable = getattr(self, "_upload_unavailable_callback", None)
+        if not connected and on_unavailable is None:
+            return
+        has_account = self.check_user_data()
+        if not has_account:
             with self.file_lock():
                 has_shared = any(g.get("shared_group") for g in self._shared_load()["groups"])
-            if has_shared or self.guest_in_leaderboard():
-                self.request_upload("")
+            if not has_shared and not self.guest_in_leaderboard():
+                return
+        if connected:
+            account = self.read_user_data_text().split("~~")[0] if has_account else ""
+            self.request_upload(account)
+        elif on_unavailable is not None:
+            on_unavailable()

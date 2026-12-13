@@ -559,8 +559,20 @@ class DiaryScreenTest {
     fun offlineDialogFollowsDropboxConnectionAndCanBeDismissed() = runBlocking {
         var configured = false
         var connected = false
-        val controller = DiaryController(PreviewPlatform(false) {
-            jsonObject("data" to jsonObject("cloud_configured" to configured, "cloud_connected" to connected)).toString()
+        var showWarning = true
+        val controller = DiaryController(PreviewPlatform(false) { request ->
+            val command = diaryJson.parseToJsonElement(request).jsonObject
+            val action = command.value("action")
+            if (action == "setting") {
+                assertEquals(SHOW_DROPBOX_OFFLINE_WARNING, command.obj("args").value("name"))
+                showWarning = command.obj("args").flag("value")
+            }
+            jsonObject("data" to jsonObject(
+                "cloud_configured" to configured,
+                "cloud_connected" to connected,
+                "upload_blocked" to (action == "save" && !connected),
+                "settings" to jsonObject(SHOW_DROPBOX_OFFLINE_WARNING to showWarning),
+            )).toString()
         }, this)
 
         controller.update()
@@ -580,6 +592,23 @@ class DiaryScreenTest {
         assertFalse(controller.showOfflineDialog)
         connected = false
         controller.refreshInBackground()
+        assertTrue(controller.showOfflineDialog)
+
+        controller.dismissOfflineDialog()
+        controller.update("save")
+        assertTrue(controller.showOfflineDialog)
+        controller.dismissOfflineDialog(hideFutureWarnings = true)
+        coroutineContext[Job]!!.children.single().join()
+        assertFalse(showWarning)
+        controller.update("save")
+        controller.update("sync")
+        assertFalse(controller.showOfflineDialog)
+
+        controller.settings(SHOW_DROPBOX_OFFLINE_WARNING, true)
+        coroutineContext[Job]!!.children.single().join()
+        assertTrue(showWarning)
+        assertFalse(controller.showOfflineDialog)
+        controller.update("save")
         assertTrue(controller.showOfflineDialog)
     }
 

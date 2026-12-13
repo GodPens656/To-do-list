@@ -59,6 +59,7 @@ class Front(NotesMixin, ReorderingMixin):
         self.modified_dialog2 = ft.Container()
         self.modified_dialog3 = ft.Container()
         self._notes_dialog = None
+        self._dropbox_offline_dialog = None
 
         """Импорт модулей"""
         self.cloud = Cloud(web_store=web_store)
@@ -632,11 +633,44 @@ class Front(NotesMixin, ReorderingMixin):
         if self.cloud.connect:
             return
         await asyncio.sleep(0.2)
-        self.libs.open_dialog(
-            "Подключение",
-            "Нет подключения к интернету, \nпопробуйте перезапустить приложение, если интернет у вас есть. \nПриложение переведено в локальный режим",
-            self.page,
-        )
+        await self.show_dropbox_offline_dialog()
+
+    def _warn_dropbox_upload_unavailable(self):
+        try:
+            self.page.run_task(self.show_dropbox_offline_dialog)
+        except RuntimeError:
+            pass
+
+    async def show_dropbox_offline_dialog(self):
+        if (self.cloud.connect or self._dropbox_offline_dialog is not None
+                or not self.back2.read_settings()["show_dropbox_offline_warning"]):
+            return
+
+        hide_warning = ft.Checkbox(label="Больше не показывать", value=False)
+
+        def dismiss(_):
+            self._dropbox_offline_dialog = None
+            if hide_warning.value:
+                self.back2.redact_setting("show_dropbox_offline_warning", False)
+
+        ok = self.libs.create_style_button("OK")
+        ok.on_click = lambda _: self.page.pop_dialog()
+        dialog = self.libs.prepare(ft.AlertDialog(
+            modal=True,
+            scrollable=True,
+            bgcolor=self.ContBgColor,
+            title=self.libs.create_dialog_title("Нет подключения к Dropbox"),
+            content=ft.Column([
+                ft.Text("Изменения сохраняются локально. Проверьте подключение к интернету.",
+                        color=self.TxtColor),
+                hide_warning,
+            ], tight=True, spacing=12, width=self.libs.width_dialogs),
+            actions=[ok],
+            actions_alignment=ft.MainAxisAlignment.END,
+            on_dismiss=dismiss,
+        ))
+        self.page.show_dialog(dialog)
+        self._dropbox_offline_dialog = dialog
 
     def show_start_screen(self):
         """Показывает нужный экран после запуска приложения."""
@@ -698,6 +732,7 @@ class Front(NotesMixin, ReorderingMixin):
         """Продолжает обычный запуск после согласия с примечаниями."""
         if not self.cloud.check_user_data():
             self.open_auth_dialog()
+        self.cloud.set_upload_unavailable_callback(self._warn_dropbox_upload_unavailable)
         self.page.run_task(self.show_offline_start_dialog)
         self.application_updates.allow_prompt()
 

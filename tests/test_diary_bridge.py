@@ -18,6 +18,40 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DiaryBridgeTest(unittest.TestCase):
+    def test_offline_upload_is_reported_once_and_saves_the_task_locally(self):
+        env = {key: value for key, value in os.environ.items()
+               if not key.upper().startswith("DROPBOX_") and not key.upper().endswith("_PROXY")
+               and key.upper() not in {"ND_ENCRYPTION_KEYWORD", "FLET_APP_STORAGE_DATA"}}
+        env["HTTPS_PROXY"] = "http://127.0.0.1:1"
+        env["NO_PROXY"] = ""
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            (profile / "secret.py").write_text('ENCRYPTION_KEYWORD = "test encryption key"\n'
+                                              'DROPBOX_ACCESS_TOKEN = "test access token"\n', encoding="utf-8")
+            user_data = profile / "saves" / "user_data" / "user_data.txt"
+            user_data.parent.mkdir(parents=True)
+            user_data.write_text("test_password~~test~~password", encoding="utf-8")
+            requests = (
+                {"action": "snapshot"},
+                {"action": "save", "args": {"section": "tasks", "group": "default", "id": None,
+                                              "text": "Offline task", "kept": [], "added": []}},
+                {"action": "background_refresh"},
+            )
+            response = subprocess.run(
+                [sys.executable, str(ROOT / "diary_bridge.py"), directory],
+                input="\n".join(json.dumps(request) for request in requests) + "\n",
+                encoding="utf-8", capture_output=True, timeout=30, env=env,
+            )
+            self.assertEqual(response.returncode, 0, response.stderr)
+            initial, saved, refreshed = [json.loads(line)["data"] for line in response.stdout.splitlines()]
+            self.assertTrue(initial["cloud_configured"])
+            self.assertFalse(initial["cloud_connected"])
+            self.assertFalse(initial["upload_blocked"])
+            self.assertTrue(saved["upload_blocked"])
+            self.assertFalse(saved["upload_pending"])
+            self.assertFalse(refreshed["upload_blocked"])
+            self.assertEqual(refreshed["tasks"][0]["name"], "Offline task")
+
     def test_local_profile_can_be_copied_to_dropbox_without_changing_original(self):
         executable = os.getenv("DIARY_TEST_BACKEND")
         command = [executable] if executable else [sys.executable, str(ROOT / "diary_bridge.py")]

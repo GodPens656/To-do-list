@@ -507,11 +507,11 @@ private fun GroupsSettings(controller: DiaryController, state: DiaryState, modif
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             SymbolButton(DiarySymbol.UNDO, "Отменить последнее действие", size = 44.dp, radius = 22.dp,
                 fill = Color.Transparent, enabled = state.canUndo) { controller.perform("undo") }
-            Row(Modifier.weight(1f, fill = false).heightIn(min = 46.dp).background(colors.text, CircleShape)
+            Row(Modifier.weight(1f, fill = false).heightIn(min = 46.dp).background(colors.primary, CircleShape)
                 .clickable(role = Role.Button) { controller.open("group_new") }.padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                MaterialGlyph(DiarySymbol.ADD, 18.dp, colors.surface)
-                Text("Новая группа", color = colors.surface, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                MaterialGlyph(DiarySymbol.ADD, 18.dp, colors.onPrimary)
+                Text("Новая группа", color = colors.onPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             }
             SymbolButton(DiarySymbol.LINK, "Подключить общую группу", size = 44.dp, radius = 22.dp,
                 fill = Color.Transparent, enabled = state.cloudConfigured) { controller.open("group_join") }

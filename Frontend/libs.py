@@ -44,6 +44,7 @@ class Fr_Libs:
         self.phone = phone
         self.web = bool(web)
         self.page = page
+        self.collapsed_checklists = set()
         self.icon_pack = (
             icon_pack
             if icon_pack in {

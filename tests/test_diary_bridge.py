@@ -167,9 +167,17 @@ assert not (root / ".diary-key").exists()
         self.assertEqual(call("snapshot")["appearance"], startup["appearance"])
         fields = dict(id=None, kept=[], added=[], group="default")
         state = call("save", section="tasks", text="Kotlin smoke", reminder=True,
-                     deadline="05-12-2080", info_type="deadline", **fields)
+                     deadline="05-12-2080", info_type="deadline", subtasks=[{"name": "Проверка"}], **fields)
         task = state["tasks"][0]
         self.assertTrue(task["reminder"])
+        step, = task["subtasks"]
+        self.assertTrue(step["id"])
+        self.assertFalse(step["completed"])
+        checked = dict(step, completed=True)
+        changed = call("subtasks", section="tasks", id=task["id"], subtasks=[checked])["tasks"][0]
+        self.assertFalse(changed["status"])
+        self.assertEqual(changed["deadline"], task["deadline"])
+        self.assertEqual(call("snapshot")["tasks"][0]["subtasks"], [checked])
         events = call("calendar", start="2080-12-05", end="2080-12-05")["entries"]
         self.assertEqual("deadline", events[0]["kind"])
         self.assertTrue(call("toggle", id=task["id"], completed=True)["tasks"][0]["status"])
@@ -184,13 +192,19 @@ assert not (root / ".diary-key").exists()
         call("file", operation="attachment", path=str(exported), section="notes", group=group["id"],
              id=note["id"], attachment=note["attachments"][0]["id"])
         self.assertEqual(attachment.read_bytes(), exported.read_bytes())
-        self.assertTrue(call("save", section="repeat_tasks", text="Repeat", repeat_type="week",
-                             repeat_value="1, 3", **fields)["repeat_tasks"])
-        self.assertTrue(call("save", section="postponed", text="Later", planned="05-12-2080", **fields)["postponed"])
+        repeat = call("save", section="repeat_tasks", text="Repeat", repeat_type="week",
+                      repeat_value="1, 3", subtasks=[checked], **fields)["repeat_tasks"][0]
+        self.assertEqual(repeat["subtasks"], [step])
+        later = call("save", section="postponed", text="Later", planned="05-12-2080",
+                     appearance_time="17:45", subtasks=[checked], **fields)["postponed"]
+        self.assertEqual(later[0]["subtasks"], [checked])
+        self.assertEqual(later[0]["appearance_time"], "17:45")
         archive = directory / "backup.zip"
         call("file", operation="export", path=str(archive))
         self.assertFalse(call("delete", section="tasks", group="default", id=task["id"])["tasks"])
-        self.assertEqual(task["id"], call("file", operation="import", path=str(archive))["tasks"][0]["id"])
+        restored = call("file", operation="import", path=str(archive))["tasks"][0]
+        self.assertEqual(task["id"], restored["id"])
+        self.assertEqual([checked], restored["subtasks"])
 
         night = call("save", section="tasks", text="Last hour", info_type="execution_period",
                      execution_start="2080-12-05T23:00", execution_end="2080-12-06T00:00", **fields)["tasks"]

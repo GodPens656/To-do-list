@@ -17,6 +17,17 @@ internal data class Attachment(
 )
 
 @Serializable
+internal data class Subtask(
+    val name: String,
+    val id: String = "",
+    val completed: Boolean = false,
+)
+
+internal fun List<Subtask>.toFields() = map {
+    jsonObject("id" to it.id, "name" to it.name, "completed" to it.completed)
+}
+
+@Serializable
 internal data class Entry(
     val id: String,
     val name: String = "",
@@ -28,6 +39,7 @@ internal data class Entry(
     val priority: String = "Неважно",
     val reminder: Boolean = false,
     val collapse: Boolean = false,
+    @SerialName("appearance_time") val appearanceTime: String = "",
     @SerialName("execution_start") val starts: String = "",
     @SerialName("execution_end") val ends: String = "",
     @SerialName("info_type") val infoType: String = "created_date",
@@ -37,6 +49,7 @@ internal data class Entry(
     val disabled: Boolean = false,
     val date: String = "",
     val attachments: List<Attachment> = emptyList(),
+    val subtasks: List<Subtask> = emptyList(),
 ) {
     val title get() = name.ifBlank { text.replace("{N}", "\n") }
 }

@@ -3,6 +3,7 @@ import asyncio
 import flet as ft
 from .controls import LazyListView
 from .attachments import attachment_controls, file_picker
+from .subtasks import SubtaskList
 from Backend.data_archive import MAX_ARCHIVE_BYTES, read_data_archive
 from Backend.schedule import normalize_weekdays
 from Backend.execution_period import describe_execution_period
@@ -770,6 +771,18 @@ class Utils2:
                 return group["name"]
         return "Без группы"
 
+    def _scheduled_subtasks(self, row, section, task_id, metadata):
+
+        def save(items):
+            if self.back.update_subtasks(section, task_id, items):
+                metadata["subtasks"] = items
+                self.cloud.alg_for_redact()
+
+        if metadata.get("subtasks"):
+            checklist = SubtaskList(self.libs, metadata["subtasks"],
+                                    repeating=section == "repeat_tasks", on_change=save, task_id=task_id)
+            row.controls[0].controls.append(checklist.control)
+
     def add_to_cont_with_repeat_task(self, task_name, repeat_type="day", repeat_value=1, group_id='default', task_id=None, metadata=None, *, group_name=None):
         """Функция для добавления в контейнер для повторяющихся дел"""
 
@@ -834,6 +847,7 @@ class Utils2:
 
         if metadata.get("attachments"):
             row.controls[0].controls.append(attachment_controls(self.libs, metadata["attachments"]))
+        self._scheduled_subtasks(row, "repeat_tasks", task_id, metadata)
         self.cont_with_repeat_task.content.controls.append(row)
 
 
@@ -873,14 +887,12 @@ class Utils2:
             )
 
     def add_to_cont_with_postponed_task(self, task_name, planned_date, group_id='default', task_id=None, metadata=None, *, group_name=None):
-        if self.phone or self.libs.icon_pack in {"minimalistic", "minimalistic-blue"}:
-            delete = self.libs.create_delete_button()
-            edit = self.libs.create_edit_button()
-        else:
-            delete = self.libs.build_button_with_image(
-                'basket1', "Удалить отложенное дело")
-            edit = self.libs.build_button_with_image(
-                'redact', "Редактировать отложенное дело")
+        edit = ft.PopupMenuItem(content="Редактировать", icon=ft.Icons.EDIT_ROUNDED)
+        delete = ft.PopupMenuItem(content="Удалить", icon=ft.Icons.DELETE_ROUNDED)
+        menu = ft.PopupMenuButton(
+            icon=ft.Icons.MORE_VERT, icon_color=self.libs.colors["MutedColor"],
+            tooltip="Действия с отложенным делом", items=[edit, delete],
+        )
 
         metadata = metadata or {}
         if group_name is None:
@@ -908,7 +920,8 @@ class Utils2:
                             color=self.TxtColor,
                         ), metadata.get("collapse", False)),
                         ft.Text(
-                            f"Появится: {planned_date} - {group_name}",
+                            f"Появится: {planned_date} {((metadata or {}).get('appearance_time') or '')}".rstrip()
+                            + f" - {group_name}",
                             size=self.libs.text_size(12),
                             color=self.TxtColor,
                             opacity=0.6,
@@ -918,13 +931,14 @@ class Utils2:
                     spacing=0,
                     expand=True,
                 ),
-                edit, delete,
+                menu,
             ],
             scroll=None if self.phone else ft.ScrollMode.AUTO,
         )
 
         if metadata.get("attachments"):
             row.controls[0].controls.append(attachment_controls(self.libs, metadata["attachments"]))
+        self._scheduled_subtasks(row, "postponed", task_id, metadata)
         self.cont_with_postponed_task.content.controls.append(row)
 
         delete.on_click = lambda _, r=row, t=task_name, d=planned_date, g=group_id: cmd_for_delete(r, t, d, g)
@@ -932,7 +946,7 @@ class Utils2:
 
         def cmd_for_delete(row_with_task, task_text, task_date, group_id):
             self.cont_with_postponed_task.content.controls.remove(row_with_task)
-            self.back2.delete_postponed_task(task_text, task_date, group_id)
+            self.back2.delete_postponed_task(task_text, task_date, group_id, task_id)
 
     def read_postponed_tasks_and_add_to_cont(self):
         a = self.back2.read_postponed_tasks()

@@ -396,7 +396,7 @@ private fun eventKind(kind: String): String = when (kind) {
     else -> "Дело"
 }
 
-private fun localCalendarTime() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+internal fun localCalendarTime() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
 
 internal fun JsonObject.scheduleEntries(key: String) = (get(key) as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
 
@@ -486,7 +486,7 @@ internal fun CalendarEntry(
     val check: @Composable () -> Unit = {
         if (task != null) {
             Box(Modifier.size(if (compactCell) 34.dp else 40.dp).toggleable(task.status,
-                role = Role.Checkbox, onValueChange = { controller.perform("toggle", "id" to id, "completed" to it) })
+                role = Role.Checkbox, onValueChange = { controller.completeTask(task, it) })
                 .semantics { contentDescription = "Выполнено: ${task.title}" }, contentAlignment = Alignment.Center) {
                 MaterialGlyph(if (task.status) DiarySymbol.CHECK_CIRCLE else DiarySymbol.RADIO_BUTTON_UNCHECKED, 22.dp,
                     if (task.status) colors.success else colors.muted)

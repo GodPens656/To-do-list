@@ -252,8 +252,8 @@ class Utils:
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             )
         else:
-            row_controls = ([*check_controls, text_container, cont_with_actions] if self.phone else
-                            [cont_with_actions, *check_controls, text_container])
+            row_controls = ([*check_controls, text_container, cont_with_actions] if show_checkbox or self.phone
+                            else [cont_with_actions, text_container])
             if attachments and self.phone:
                 # Share the whole card body with filenames so their buttons line up
                 # at the right edge, below the task actions.

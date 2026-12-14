@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Управление делами · Макет</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f3f6;color:#202225;font:15px/1.45 "Segoe UI",Arial,sans-serif}
+main{width:min(1200px,96%);margin:4vh auto}header,.row,button,.line{display:flex;align-items:center;gap:10px}
+header,.line{justify-content:space-between}header{margin:0 6px 26px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(23px,3vw,34px);letter-spacing:-.04em}h2{font-size:23px;letter-spacing:-.035em;margin:15px 0 3px}
+p,small{color:#626973;font-size:14px}small{display:block;font-size:13px;font-weight:400;margin-top:4px}
+article{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+section,dialog{background:white;border:1px solid #dfe3e8;border-radius:26px;padding:22px;box-shadow:0 5px 16px #212d3e06}
+section{min-height:584px}button,input,select{font:inherit;color:inherit;border:0;border-radius:14px;padding:10px 13px;background:#f2f4f7;min-height:44px;min-width:0}
+button{cursor:pointer;justify-content:center;text-align:left;font-weight:500;font-size:14px}button:hover{filter:brightness(.94)}button:active{transform:scale(.98)}
+svg{width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.logo,.round{width:44px;height:44px;display:grid;place-items:center;border-radius:50%;padding:0;flex:none}
+.logo{background:#e5f4ed;color:#147050}.logo svg{width:24px;height:24px}#later .logo{background:#fff0d9;color:#985609}#steps .logo{background:#e9eeff;color:#425daf}
+.dark{color:white;background:#242628;border-radius:24px}
+h3{font-size:13px;color:#686e76;margin:24px 0 2px;font-weight:600}
+.row{padding:12px 0;border-bottom:1px solid #eceef1}
+.name{background:white;display:block;padding:4px 0;flex:1;overflow-wrap:anywhere;font-weight:600;font-size:16px;border-radius:5px}
+.green{color:#116747;background:#e6f4ee}
+.tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:12px}.tags button{flex:1;padding:8px 4px;font-size:13px}
+.box{margin-top:24px;border:1px solid #dde1e7;border-radius:18px;padding:0 14px 14px}
+.box .row{border:0;padding:4px 0}.box .row:first-child{padding-top:12px}
+label{display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer;overflow-wrap:anywhere}
+input[type=checkbox]{min-height:0;width:19px;height:19px;flex:none;accent-color:#217659;margin:0}
+label:has(:checked){text-decoration:line-through;color:#737983}
+progress{display:block;width:100%;height:5px;border:0;margin:6px 0 12px;accent-color:#217659}
+progress::-webkit-progress-bar{background:#eaedf0;border-radius:6px}progress::-webkit-progress-value{background:#217659;border-radius:6px}
+form.row{border:0;padding-bottom:0}input,select{width:100%}dialog{width:min(390px,96%);color:inherit}dialog::backdrop{background:#17202e55}
+dialog label{display:block;margin:16px 0;font-size:14px}dialog input,select{margin-top:6px;font-size:16px}
+dialog h2{margin:0}footer{margin:20px 6px;color:#595f68;font-size:14px}
+@media(max-width:999px){article{grid-template-columns:1fr}main{max-width:510px;margin:18px auto}section{min-height:0;padding:18px}header{flex-wrap:wrap}}
+@media(max-width:380px){section{padding:14px}.box{padding:0 9px 10px}.row{gap:6px}.name{font-size:15px}}
+</style>
+<main><header><div><h1>Управление делами</h1><p>Интерактивный макет · Понедельник, 14 декабря 2026</p></div><button onclick="location.reload()">Сбросить примеры</button></header>
+<article><section id="repeat"></section><section id="later"></section><section id="steps"></section></article>
+<footer role="status" id="status">Нажмите на название дела, чтобы изменить расписание. Все изменения остаются в макете до перезагрузки.</footer></main>
+<dialog id="edit"><form id="editor"></form></dialog>
+<script>
+const paths={repeat:'M20 8H7a4 4 0 0 0-4 4m14-8 4 4-4 4M4 16h13a4 4 0 0 0 4-4M7 20l-4-4 4-4',later:'M3 6h18v15H3zM7 3v5m10-5v5M3 11h18M8 16h4',steps:'M3 6l2 2 4-4M3 16l2 2 4-4M13 6h8m-8 10h8',plus:'M12 5v14M5 12h14',pause:'M9 6v12m6-12v12',play:'M8 5v14l11-7z',arrow:'M4 12h16m-6-6 6 6-6 6',down:'M6 9l6 6 6-6',up:'M6 15l6-6 6 6'}
+const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>'
+const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+const $=id=>document.getElementById(id)
+const rules=['Каждый день','По будням','Пн, ср, пт','По вторникам','По воскресеньям','1-го числа месяца']
+let series=[['Зарядка',0,false],['Планёрка',3,false],['Разобрать почту',2,false],['Полить цветы',4,true]]
+let queue=[['Забрать заказ','2026-12-14','18:30'],['Позвонить в сервис','2026-12-15','10:00'],['Выбрать подарки','2026-12-19',''],['Продлить подписку','2027-01-03','09:00']]
+let list=[['Собрать материалы',true],['Проверить цифры',true],['Подготовить слайды',false],['Отправить команде',false]],openList=true,done=false,returned=[]
+function head(k,title,sub,action){return '<div class="line"><span class="logo">'+icon(k)+'</span>'+action+'</div><h2>'+title+'</h2><p>'+sub+'</p>'}
+function round(k,label,action,cl=''){return '<button class="round '+cl+'" aria-label="'+esc(label)+'" title="'+esc(label)+'" onclick="'+action+'">'+icon(k)+'</button>'}
+function render(){
+let active=series.filter(x=>!x[2]).length
+$('repeat').innerHTML=head('repeat','Повторяющиеся','Активны · '+active+'　 На паузе · '+(series.length-active),round('plus','Добавить повтор','change(true)','dark'))+
+[false,true].map(off=>'<h3>'+(off?'На паузе':'По расписанию')+'</h3>'+ (series.map(([name,r,p],i)=>off!==p?'':'<div class="row"><button class="name" onclick="change(true,'+i+')">'+esc(name)+'<small>'+rules[r]+(off?'':' · '+['15 дек','15 дек','16 дек','15 дек','20 дек','1 янв'][r])+'</small></button>'+round(off?'play':'pause',(off?'Возобновить ':'Приостановить ')+name,'toggle('+i+')',off?'green':'')+'</div>').join('')||'<small>Нет дел</small>')).join('')
+queue.sort((a,b)=>(a[1]+a[2]).localeCompare(b[1]+b[2]))
+let last=''
+$('later').innerHTML=head('later','Отложенные','Появятся в «Моих делах» в указанное время',round('plus','Отложить дело','change(false)','dark'))+
+(queue.map(([n,d,t],i)=>{
+let group=d==='2026-12-14'?'Сегодня':d==='2026-12-15'?'Завтра':d<='2026-12-20'?'На этой неделе':'Позже'
+let h=group===last?'':'<h3>'+group+'</h3>';last=group
+return h+'<div class="row"><button class="name" onclick="change(false,'+i+')">'+esc(n)+'<small>'+new Date(d+'T12:00').toLocaleDateString('ru',{day:'numeric',month:'long'})+' · '+(t||'С начала дня')+'</small></button><button onclick="now('+i+')">Сейчас '+icon('arrow')+'</button></div>'}).join('')||'<h3>Все дела возвращены</h3>')+
+(returned.length?'<h3>Уже в «Моих делах»</h3>'+returned.map((x,i)=>'<div class="row"><b style="flex:1;overflow-wrap:anywhere">'+esc(x[0])+'</b><button onclick="undo('+i+')">Отменить</button></div>').join(''):'')
+draw()
+}
+function draw(){
+let count=list.filter(x=>x[1]).length
+$('steps').innerHTML=head('steps','Подзадачи','Мои дела · Работа','')+
+'<div class="box"><div class="row"><label style="flex:1;font-weight:600;font-size:17px"><input type="checkbox" '+(done?'checked':'')+' onchange="finish(this)">Подготовить отчёт</label>'+round(openList?'up':'down',openList?'Свернуть':'Развернуть','openList=!openList;draw()')+'</div><small aria-live="polite">'+(done?'Дело завершено':count===list.length?'Все пункты готовы · Завершите дело':'Выполнено')+' · '+count+' из '+list.length+'</small><progress aria-label="Прогресс" max="'+list.length+'" value="'+count+'"></progress>'+
+(openList?list.map(([n,b],i)=>'<label><input type="checkbox" '+(b?'checked':'')+' onchange="list['+i+'][1]=this.checked;done=false;draw()">'+esc(n)+'</label>').join('')+
+'<form class="row" onsubmit="add(event)"><input aria-label="Новая подзадача" placeholder="Новая подзадача" required maxlength="120" id="newStep"><button class="round dark" aria-label="Добавить подзадачу">'+icon('plus')+'</button></form>':'')+'</div><h3>Мои дела</h3><div class="row"><label><input type="checkbox" onchange="extra=this.checked" '+(extra?'checked':'')+'>Согласовать встречу</label></div>'
+}
+let extra=false
+function finish(el){if(el.checked&&list.some(x=>!x[1])){if(!confirm('Отметить оставшиеся подзадачи выполненными и завершить дело?')){el.checked=false;return}list.forEach(x=>x[1]=true)}done=el.checked;draw()}
+function add(e){e.preventDefault();let n=$('newStep').value.trim();if(n){list.push([n,false]);done=false;draw();$('newStep').focus()}}
+function toggle(i){series[i][2]=!series[i][2];render();$('status').textContent=series[i][2]?'Повтор приостановлен. Уже созданные дела сохранены.':'Повтор возобновлён со следующей даты.'}
+function now(i){returned.push(...queue.splice(i,1));render()}
+function undo(i){queue.push(...returned.splice(i,1));render()}
+function change(rep,i){
+let data=rep?series:queue, [n,d,t]=data[i]||['',rep?0:'2026-12-15',rep?false:'09:00']
+let f=$('editor')
+f.innerHTML='<h2>'+(rep?'Расписание повтора':'Когда показать дело?')+'</h2><label>Дело<input name="task" required maxlength="120" value="'+esc(n)+'"></label>'+
+(rep?'<label>Повторять<select name="rule">'+rules.map((r,j)=>'<option value="'+j+'" '+(d===j?'selected':'')+'>'+r+'</option>').join('')+'</select></label><p>Изменения затронут только будущие дела.</p>':'<label>Дата появления<input type="date" name="date" min="2026-12-14" required value="'+d+'"></label><label>Время появления<input type="time" name="clock" value="'+t+'"></label><p>Без времени дело появится в начале дня.</p><div class="tags"><button type="button" onclick="editor.elements.date.value=\'2026-12-15\'">Завтра</button><button type="button" onclick="editor.elements.date.value=\'2026-12-21\'">Через неделю</button></div>')+
+'<br><div class="line"><button type="button" onclick="edit.close()">Отмена</button><button class="dark">Сохранить</button></div>'
+f.onsubmit=e=>{e.preventDefault();let a=f.elements,name=a.task.value.trim();if(!name){a.task.focus();return}
+let row=rep?[name,+a.rule.value,t]:[name,a.date.value,a.clock.value]
+if(!rep&&row[1]==='2026-12-14'&&!row[2]){if(i!=null)data.splice(i,1);returned.push(row)}else data[i??data.length]=row
+$('edit').close();render()}
+$('edit').showModal()
+}
+render()
+</script></html>

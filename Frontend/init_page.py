@@ -24,7 +24,8 @@ from .main import ALL_TASKS_GROUP_ID, MainWidgets
 from .notes import NotesMixin
 from .reordering import ReorderingMixin
 from .attachments import AttachmentEditor, clipboard
-from .execution_period import ExecutionPeriodEditor
+from .subtasks import SubtaskList, confirm_completion
+from .execution_period import ExecutionPeriodEditor, format_clock_field
 from Backend.notifications import NotificationService
 from Backend.autoupdate import AutoUpdateService
 from .theme import (
@@ -166,6 +167,7 @@ class Front(NotesMixin, ReorderingMixin):
             self.page,
             self.back2,
             self.refresh_tasks_silent,
+            on_minute=self._refresh_postponed,
         )
         self.application_updates = ApplicationUpdatePrompt(self.page, lambda: self.libs)
 
@@ -1258,7 +1260,7 @@ class Front(NotesMixin, ReorderingMixin):
         return guarded
 
     def _add_task_metadata_controls(self, dialog, metadata=None, deadline_as_days=False,
-                                    *, task_id=None, attachment_section="tasks"):
+                                    *, task_id=None, attachment_section="tasks", seed_subtasks=None):
         """Adds the single-choice metadata picker and returns its current values."""
         creating = metadata is None and task_id is None
         metadata = metadata or {}
@@ -1340,6 +1342,9 @@ class Front(NotesMixin, ReorderingMixin):
             task_id=task_id or metadata.get("id"), section=attachment_section,
         )
         attachments.refresh()
+        subtasks = SubtaskList(self.libs, metadata.get("subtasks", seed_subtasks),
+                               repeating=attachment_section == "repeat_tasks")
+        controls.insert(-1, subtasks.control)
         controls[-1:-1] = self.libs.create_task_form_sections(
             [reminder, label, ft.Row([selector]), deadline_field, deadline_button, priority_row, period.control],
             attachments.control,
@@ -1378,6 +1383,7 @@ class Front(NotesMixin, ReorderingMixin):
                 "info_type": selected,
                 **period_values,
                 "attachments": attachments.values(),
+                "subtasks": subtasks.items,
                 "reminder": reminder.value,
                 "collapse": should_collapse_task(dialog["entry_task"].value, collapse_task.value),
             }
@@ -1418,7 +1424,7 @@ class Front(NotesMixin, ReorderingMixin):
     def add_task(self, e, name_task, status, new_task, repeat_task, group_id=None,
                  mark_as_daily_repeat=False, created_date=None, deadline=None,
                  priority='Неважно', info_type='created_date', *, task_id=None,
-                 group_settings=None, attachments=None, collapse=False,
+                 group_settings=None, attachments=None, subtasks=None, collapse=False,
                  reminder=False, execution_start=None, execution_end=None, refresh_parent=None):
         """Функция для добавления дела.
 
@@ -1448,7 +1454,7 @@ class Front(NotesMixin, ReorderingMixin):
                 id_ = self._guard_attachment_quota(self.back.saveB)(
                     name_task, target_group_id, created_date=created_date,
                     deadline=deadline, priority=priority, info_type=info_type,
-                    attachments=attachments,
+                    attachments=attachments, subtasks=subtasks,
                     collapse=collapse, reminder=reminder,
                     execution_start=execution_start, execution_end=execution_end,
                 )
@@ -1461,7 +1467,7 @@ class Front(NotesMixin, ReorderingMixin):
                 id_ = self.back.saveB(name_task, target_group_id, is_repeat=mark_as_daily_repeat,
                                       created_date=created_date, deadline=deadline, priority=priority,
                                       info_type=info_type, execution_start=execution_start,
-                                      execution_end=execution_end, attachments=attachments,
+                                      execution_end=execution_end, attachments=attachments, subtasks=subtasks,
                                       collapse=collapse, reminder=reminder)
             else:
                 id_ = task_id if task_id is not None else self.back.read_id(name_task)
@@ -1507,7 +1513,7 @@ class Front(NotesMixin, ReorderingMixin):
                 name_task, status, id_, created_date=created_date, group_id=target_group_id,
                 deadline=deadline, priority=priority, info_type=info_type,
                 group_settings=group_settings,
-                attachments=attachments,
+                attachments=attachments, subtasks=subtasks,
                 collapse=collapse,
                 execution_start=execution_start, execution_end=execution_end,
             )
@@ -1541,7 +1547,7 @@ class Front(NotesMixin, ReorderingMixin):
                         deadline=task.get("deadline", ""), priority=task.get("priority", "Неважно"),
                         info_type=task.get("info_type", "created_date"),
                         execution_start=task.get("execution_start"), execution_end=task.get("execution_end"),
-                        attachments=task.get("attachments"), collapse=task.get("collapse", False),
+                        attachments=task.get("attachments"), subtasks=task.get("subtasks"), collapse=task.get("collapse", False),
                     )
                     self.apply_search_filter(self.current_search)
             self.close_page()
@@ -1567,11 +1573,22 @@ class Front(NotesMixin, ReorderingMixin):
             else:
                 self._update_control(row, self.task_overview)
 
-        checkbox.on_change = save_status_and_refresh
+        def handle_completion(event):
+            items = card_options.get("subtasks")
+            if not items:
+                return save_status_and_refresh(event)
+
+            def save():
+                save_status_and_refresh(event)
+                self._rebuild_sorted_tasks()
+
+            confirm_completion(self.libs, checkbox, items, save)
+
+        checkbox.on_change = handle_completion
         return row
 
     def _create_task_card(self, name, status, task_id, *, on_saved, on_deleted,
-                          before_open=None, interactive=True, **card_options):
+                          before_open=None, interactive=True, subtasks=None, refresh_subtasks=None, **card_options):
         async def copy_task_name(_):
             current_name = self.back.read_name(task_id)
             if current_name is None:
@@ -1590,6 +1607,7 @@ class Front(NotesMixin, ReorderingMixin):
                     before_open()
                 self.open_repeat_dialog(
                     name=self.back.read_name(task_id), group_id=task.get("group", "default"),
+                    subtasks=task.get("subtasks"),
                 )
 
         row, delete, edit, task_text, checkbox = self.utils.create_row_with_task(
@@ -1597,6 +1615,21 @@ class Front(NotesMixin, ReorderingMixin):
             on_copy=copy_task_name, on_repeat=make_task_repeating, interactive=interactive,
             **card_options,
         )
+
+        if interactive and subtasks and not card_options.get("compact"):
+            def save_steps(items):
+                if self.back.update_subtasks("tasks", task_id, items):
+                    if refresh_subtasks:
+                        refresh_subtasks()
+                    elif not items or (checkbox.value and any(not item["completed"] for item in items)):
+                        self._rebuild_sorted_tasks()
+                    else:
+                        subtasks[:] = items
+                        self._update_control(row)
+                    self.cloud.alg_for_redact()
+
+            checklist = SubtaskList(self.libs, subtasks, on_change=save_steps, task_id=task_id)
+            row.content = ft.Column([row.content, checklist.control], tight=True, spacing=4)
 
         if interactive:
             async def delete_task(_):
@@ -1874,7 +1907,7 @@ class Front(NotesMixin, ReorderingMixin):
 
         return read_weekdays
 
-    def open_repeat_dialog(self, *, name="", group_id=None):
+    def open_repeat_dialog(self, *, name="", group_id=None, subtasks=None):
         """Функция для открытия диалога с запросом имени повторяющегося дела
         и его периодичности: ежедневно, еженедельно (дни недели),
         ежемесячно (число месяца 1-31), ежегодно (дата) или свой интервал
@@ -1905,7 +1938,7 @@ class Front(NotesMixin, ReorderingMixin):
         tile = section if isinstance(section, ft.ExpansionTile) else section.content
         tile.controls[0].controls.insert(0, ft.Row([group_dropdown]))
         metadata_values = self._add_task_metadata_controls(
-            dialog, deadline_as_days=True, attachment_section="repeat_tasks",
+            dialog, deadline_as_days=True, attachment_section="repeat_tasks", seed_subtasks=subtasks,
         )
 
         def on_year_date_change(e):
@@ -2035,6 +2068,38 @@ class Front(NotesMixin, ReorderingMixin):
         """Открывается на третьем уровне, т.к. второй занят окном 'Особые дела'"""
         self.open_modified_dialog3(title_cont, main_cont, nazad)
 
+    def _postponed_schedule(self, dialog, group, date_field, date_button, metadata_values, metadata=None):
+        previous = (metadata or {}).get("appearance_time") or ""
+
+        def change(_):
+            nonlocal previous
+            field.error = None
+            previous = format_clock_field(self, field, previous)
+
+        field = ft.TextField(
+            label="Время появления (необязательно)", hint_text="ЧЧ:ММ",
+            value=previous, data="appearance_time", max_length=5,
+            width=self.libs.width_dialogs * 0.95, keyboard_type=ft.KeyboardType.NUMBER,
+            input_filter=ft.InputFilter(regex_string="[0-9:]"), on_change=change,
+        )
+        dialog["schedule_settings"] = self.libs.create_task_form_section(
+            ft.Icons.CALENDAR_MONTH_ROUNDED, "Настройки появления",
+            [ft.Row([group]), date_field, date_button, field],
+        )
+
+        def values():
+            value = field.value or ""
+            if not self.back2.valid_appearance_time(value):
+                field.error = "Введите время от 00:00 до 23:59"
+                self._show_task_schedule_error(dialog, field)
+                return None
+            result = metadata_values()
+            if result is not None:
+                result["appearance_time"] = value
+            return result
+
+        return values
+
     def open_postponed_dialog(self):
         """Открывает диалог создания отложенного дела с выбором даты через календарь."""
         dialog = self.libs.widgets_for_ask_task(
@@ -2093,9 +2158,8 @@ class Front(NotesMixin, ReorderingMixin):
             self.page.update()
 
         date_button.on_click = open_picker
-        dialog["schedule_settings"] = self.libs.create_task_form_section(
-            ft.Icons.CALENDAR_MONTH_ROUNDED, "Настройки появления",
-            [ft.Row([group_dropdown]), date_field, date_button],
+        metadata_values = self._postponed_schedule(
+            dialog, group_dropdown, date_field, date_button, metadata_values,
         )
         main_cont.content.controls.insert(4, dialog["schedule_settings"])
 
@@ -2307,9 +2371,8 @@ class Front(NotesMixin, ReorderingMixin):
             self.page.update()
 
         date_button.on_click = open_picker
-        dialog["schedule_settings"] = self.libs.create_task_form_section(
-            ft.Icons.CALENDAR_MONTH_ROUNDED, "Настройки появления",
-            [ft.Row([group_dropdown]), date_field, date_button],
+        metadata_values = self._postponed_schedule(
+            dialog, group_dropdown, date_field, date_button, metadata_values, metadata,
         )
         content = dialog["Main Cont"].content.controls
         content.insert(4, dialog["schedule_settings"])
@@ -2645,7 +2708,7 @@ class Front(NotesMixin, ReorderingMixin):
                 execution_start=data.get("execution_start"), execution_end=data.get("execution_end"),
                 group_id=data.get("group") or "default",
                 group_settings=settings_by_group.get(data.get("group", "default"), group_settings),
-                attachments=data.get("attachments"),
+                attachments=data.get("attachments"), subtasks=data.get("subtasks"),
                 collapse=data.get("collapse", False),
             )
 
@@ -2905,6 +2968,9 @@ class Front(NotesMixin, ReorderingMixin):
             disabled=not self.back.can_undo(), on_click=self.undo_last_action, width=44, height=44,
         )
         self.groups_add_btn = self.libs.create_style_button("Новая группа", ft.Icons.ADD_ROUNDED, primary=True)
+        self.groups_add_btn.bgcolor = self.libs.colors["PrimaryColor"]
+        ink = contrast_color(self.groups_add_btn.bgcolor)
+        self.groups_add_btn.icon_color = self.groups_add_btn.style.color = ink
         self.groups_add_btn.height = 46
         self.groups_add_btn.expand = True if self.phone else None
         self.groups_add_btn.style.padding = ft.Padding.symmetric(horizontal=8, vertical=4)
@@ -3286,7 +3352,19 @@ class Front(NotesMixin, ReorderingMixin):
                     self.page.update()
             
 
-    async def refresh_tasks_silent(self):
+    async def _refresh_postponed(self):
+        if self._app_locked or not self.check_and_add_postponed_task():
+            return
+        self.notification_service.data_changed()
+        if hasattr(self.utils2, "cont_with_postponed_task"):
+            container = self.utils2.cont_with_postponed_task
+            container.content.controls.clear()
+            self.utils2.read_postponed_tasks_and_add_to_cont()
+            # The postponed list may already be detached from the current view.
+            self.page.update()
+        await self.refresh_tasks_silent(local_only=True)
+
+    async def refresh_tasks_silent(self, *, local_only=False):
         """Обновляет данные в фоне и применяет карточки к открытому списку."""
         def list_is_visible():
             if self._app_locked or self.current_group_id is None:
@@ -3299,16 +3377,17 @@ class Front(NotesMixin, ReorderingMixin):
             return
         self._silent_refresh_running = True
         try:
-            await asyncio.to_thread(self.cloud.alg_for_start_app)
-            self.notification_service.data_changed()
-            if not list_is_visible():
-                return
-            self.check_and_add_repeat_task()
-            await asyncio.sleep(0)
-            if not list_is_visible():
-                return
-            self.check_and_add_postponed_task()
-            await asyncio.to_thread(self.back.migrate_groups_storage)
+            if not local_only:
+                await asyncio.to_thread(self.cloud.alg_for_start_app)
+                self.notification_service.data_changed()
+                if not list_is_visible():
+                    return
+                self.check_and_add_repeat_task()
+                await asyncio.sleep(0)
+                if not list_is_visible():
+                    return
+                self.check_and_add_postponed_task()
+                await asyncio.to_thread(self.back.migrate_groups_storage)
             if not list_is_visible():
                 return
             previous_controls = self.tasks_cont.content.controls

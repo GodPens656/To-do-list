@@ -263,8 +263,8 @@ class DiaryScreenTest {
             scene.mouse(PointerEventType.Press, 310f, 337f)
             scene.mouse(PointerEventType.Release, 310f, 337f)
             scene.render(50_000_000L).close()
-            scene.mouse(PointerEventType.Press, 90f, 508f)
-            scene.mouse(PointerEventType.Release, 90f, 508f)
+            scene.mouse(PointerEventType.Press, 90f, 554f)
+            scene.mouse(PointerEventType.Release, 90f, 554f)
             val saved = diaryJson.parseToJsonElement(withTimeout(5_000) { request.await() }).jsonObject
             assertEquals("save", saved.value("action"))
             val args = saved.getValue("args").jsonObject
@@ -765,6 +765,32 @@ class DiaryScreenTest {
                     scene.close()
                 }
             }
+        }
+    }
+
+    @Test
+    fun rendersSubtasksAndConfirmsCompletion() {
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(PreviewPlatform(true), scope)
+        val task = Entry("report", name = "Подготовить отчёт", deadline = "15-12-2026", infoType = "deadline",
+            subtasks = listOf(Subtask("Собрать материалы", "a", true), Subtask("Проверить цифры", "b"),
+                Subtask("Отправить команде", "c")))
+        val state = fixture(true).copy(
+            appearance = jsonObject("accent" to "#337BDC"),
+            tasks = listOf(task, Entry("call", name = "Позвонить в сервис")),
+        )
+        try {
+            render(390, 844, "phone-subtasks") {
+                DiaryTheme(state, true) { DiaryBackdrop(state.settings) { HomePage(controller, state) } }
+            }
+            render(390, 844, "phone-groups") {
+                DiaryTheme(state, true) { DiaryBackdrop(state.settings) { SettingsPage(controller, state, "groups") } }
+            }
+            controller.completeTask(task, true)
+            assertEquals("Завершить дело?", controller.alert?.title)
+            assertEquals("Собрать материалы", task.subtasks.toFields().first().value("name"))
+        } finally {
+            scope.cancel()
         }
     }
 

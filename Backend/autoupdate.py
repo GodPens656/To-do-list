@@ -1,4 +1,5 @@
 import threading
+import time
 
 
 class AutoUpdateService:
@@ -13,7 +14,8 @@ class AutoUpdateService:
 
     DEFAULT_INTERVAL_MINUTES = 10
 
-    def __init__(self, page, back2, on_refresh=None, interval_minutes=DEFAULT_INTERVAL_MINUTES):
+    def __init__(self, page, back2, on_refresh=None, interval_minutes=DEFAULT_INTERVAL_MINUTES, *, on_minute=None):
+        self.on_minute = on_minute
         self.page = page
         self.back2 = back2
         self.on_refresh = on_refresh
@@ -37,8 +39,24 @@ class AutoUpdateService:
         # stop_event.wait(...) возвращает True, если событие установили
         # (значит, нужно остановиться), и False по истечении таймаута
         # (значит, пришло время очередного обновления).
-        while not self.stop_event.wait(self.interval_seconds):
-            self._update_once()
+        next_refresh = time.monotonic() + self.interval_seconds
+        minute = int(time.time() // 60)
+        while True:
+            delay = next_refresh - time.monotonic()
+            if self.on_minute:
+                delay = min(delay, 60 - time.time() % 60)
+            if self.stop_event.wait(delay):
+                return
+            current = int(time.time() // 60)
+            if self.on_minute and current != minute:
+                minute = current
+                try:
+                    self.page.run_task(self.on_minute)
+                except Exception as ex:
+                    print(f"Не удалось проверить отложенные дела: {ex}")
+            if time.monotonic() >= next_refresh:
+                self._update_once()
+                next_refresh = time.monotonic() + self.interval_seconds
 
     def _update_once(self):
         try:

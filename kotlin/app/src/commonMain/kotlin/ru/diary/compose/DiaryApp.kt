@@ -132,11 +132,10 @@ internal class DiaryController(
         }
     }
 
-    suspend fun refreshInBackground() {
+    suspend fun refreshInBackground(localOnly: Boolean = false) {
         if (busy || !serial.tryLock()) return
         try {
-            val result = readState("background_refresh")
-            applyState(result, "background_refresh")
+            update(if (localOnly) "snapshot" else "background_refresh")
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -316,6 +315,19 @@ internal fun DiaryApp(
         while (true) {
             delay(10 * 60_000L)
             controller.refreshInBackground()
+        }
+    }
+    LaunchedEffect(state.locked, state.postponed) {
+        if (state.locked || state.postponed.isEmpty()) return@LaunchedEffect
+        while (true) {
+            val now = localCalendarTime()
+            val clock = now.time.toString().take(5)
+            if (state.postponed.any { entry ->
+                legacyDate(entry.date)?.let { it < now.date || (it == now.date && entry.appearanceTime <= clock) } == true
+            }) {
+                controller.refreshInBackground(localOnly = true)
+            }
+            delay((60 - now.second) * 1000L - now.nanosecond / 1_000_000)
         }
     }
     LaunchedEffect(controller, controller.uploadPending) {

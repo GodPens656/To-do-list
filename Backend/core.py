@@ -11,7 +11,7 @@ from .storage import (
     ensure_split_storage, STORAGE_LOCK,
 )
 from .json_migration import migrate_legacy_storage
-from .validation import MAX_GROUP_NAME_LENGTH, should_collapse_task, text_length_error
+from .validation import MAX_GROUP_NAME_LENGTH, normalize_subtasks, should_collapse_task, text_length_error
 from .attachments import validate_account_quota
 from .achievements import (
     CARD_MILESTONES, achievement_summary, best_card_streak, completion_history,
@@ -281,7 +281,7 @@ class Backend(OrderingMixin):
     def saveB(self, name, group_id='default', is_repeat=False, created_date=None,
               deadline=None, priority='Неважно', info_type='created_date', attachments=None,
               collapse=False, reminder=False, execution_start=None, execution_end=None,
-              schedule_origin=None):
+              schedule_origin=None, subtasks=None):
         """Сохраняет дело. is_repeat=True помечает дело как автоматически
         добавленное из ежедневного (повторяющегося) правила — это позволяет
         фронтенду отрисовывать такие дела отдельным блоком, отделённым
@@ -294,7 +294,7 @@ class Backend(OrderingMixin):
             name, group_id, is_repeat=is_repeat, created_date=created_date, deadline=deadline,
             priority=priority, info_type=info_type, attachments=attachments, collapse=collapse,
             reminder=reminder, execution_start=execution_start, execution_end=execution_end,
-            schedule_origin=schedule_origin,
+            schedule_origin=schedule_origin, subtasks=subtasks,
         )
         data["tasks"].append(task)
         self._save(data, undoable=not is_repeat)
@@ -303,7 +303,7 @@ class Backend(OrderingMixin):
     def _new_task_record(self, name, group_id, *, is_repeat=False, created_date=None,
                          deadline=None, priority='Неважно', info_type='created_date', attachments=None,
                          collapse=False, reminder=False, execution_start=None, execution_end=None,
-                         schedule_origin=None):
+                         schedule_origin=None, subtasks=None):
         task = {
             "id": uuid.uuid4().hex,
             "name": name.replace('\n', '{N}'),
@@ -320,6 +320,8 @@ class Backend(OrderingMixin):
             "collapse": should_collapse_task(name, collapse),
             "reminder": bool(reminder),
         }
+        if subtasks:
+            task["subtasks"] = normalize_subtasks(subtasks)
         if schedule_origin:
             task["schedule_origin"] = dict(schedule_origin)
         return task
@@ -337,7 +339,28 @@ class Backend(OrderingMixin):
         for task in data["tasks"]:
             if task.get("id") == id_task:
                 task["status"] = bool(status)
+                if status:
+                    for subtask in task.get("subtasks", []):
+                        subtask["completed"] = True
         self._save(data)
+
+    @staticmethod
+    def _set_subtasks(task, items, *, reset=False):
+        steps = normalize_subtasks(items, reset=reset)
+        task["subtasks"] = steps
+        if task.get("status") and any(not step["completed"] for step in steps):
+            task["status"] = False
+
+    def update_subtasks(self, section, id, subtasks):
+        if section not in ("tasks", "repeat_tasks", "postponed"):
+            raise ValueError("Недопустимый раздел.")
+        data = self._load()
+        for task in data[section]:
+            if task.get("id") == id:
+                self._set_subtasks(task, subtasks, reset=section == "repeat_tasks")
+                self._save(data)
+                return True
+        return False
 
     def get_task(self, id_task):
         for task in self._load(copy_data=False)["tasks"]:
@@ -356,6 +379,8 @@ class Backend(OrderingMixin):
                 task["name"] = new_name
                 if metadata is not None:
                     task.update(metadata)
+                    if "subtasks" in metadata:
+                        self._set_subtasks(task, metadata["subtasks"])
                 task["collapse"] = bool(collapse_by_length or task.get("collapse", False))
         self._save(data)
 

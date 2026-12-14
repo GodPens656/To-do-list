@@ -11,6 +11,7 @@ from .controls import LazyListView
 from Backend.core import local_today
 from .info import Utils3
 from .attachments import AttachmentEditor
+from .subtasks import SubtaskList
 from .execution_period import ExecutionPeriodEditor
 from .loading import LoadingScreen
 
@@ -375,12 +376,13 @@ class MainWidgets(Utils3):
         form_controls[first_option:first_option] = [
             duplicate, ft.Row([group]), quick_actions,
         ]
+        subtasks = SubtaskList(self.libs)
         attachments = AttachmentEditor(self.libs, back=self.back)
         sections = self.libs.create_task_form_sections(
             [reminder, extra_info_label, ft.Row([extra_info_dropdown]), priority_row, period.control],
             attachments.control,
         )
-        form_controls[-1:-1] = [ft.Row([deadline_field], wrap=True), *sections]
+        form_controls[-1:-1] = [ft.Row([deadline_field], wrap=True), subtasks.control, *sections]
         extra_section = sections[0]
         if not isinstance(extra_section, ft.ExpansionTile):
             extra_section = extra_section.content
@@ -402,7 +404,7 @@ class MainWidgets(Utils3):
                 deadline=deadline_field.value if extra_info_dropdown.value == "deadline" else None,
                 priority=priority_dropdown.value if extra_info_dropdown.value == "priority" else "Неважно",
                 info_type=extra_info_dropdown.value,
-                attachments=attachments.values(),
+                attachments=attachments.values(), subtasks=subtasks.items,
                 collapse=self.collapse_task.value,
                 reminder=reminder.value,
                 refresh_parent=refresh_parent,
@@ -451,6 +453,7 @@ class MainWidgets(Utils3):
             period.reset(execution_date, times=execution_times)
             priority_dropdown.value = "Неважно"
             attachments.reset()
+            subtasks.reset()
             update_extra_controls()
             self.open_page(cont_H, cont_AC, self.cancel, "new-task")
 

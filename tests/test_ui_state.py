@@ -161,7 +161,7 @@ class TaskPresentationTests(unittest.TestCase):
         self.assertTrue(self.cards()[0].visible)
         self.assertFalse(self.front.empty_state.visible)
 
-    def test_actions_are_on_left_only_on_desktop(self):
+    def test_task_actions_follow_title_on_all_devices(self):
         for phone in (False, True):
             with self.subTest(phone=phone):
                 front = make_front(phone=phone)
@@ -169,8 +169,8 @@ class TaskPresentationTests(unittest.TestCase):
                 front.render_daily_repeat_tasks()
                 card = next(c for c in front.tasks_cont.content.controls if isinstance(c.data, str))
                 controls = card.content.controls
-                self.assertIsInstance(controls[0 if phone else 1], ft.Checkbox)
-                actions = controls[2 if phone else 0].content.controls
+                self.assertIsInstance(controls[0], ft.Checkbox)
+                actions = controls[-1].content.controls
                 self.assertEqual(len(actions), 1)
                 self.assertIsInstance(actions[0], TaskActionsMenu)
                 self.assertEqual(actions[0].items, [])

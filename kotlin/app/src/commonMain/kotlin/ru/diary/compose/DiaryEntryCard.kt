@@ -61,17 +61,24 @@ internal fun EntryCard(
         val controlSize = if (mobile) 48.dp else 40.dp
         if (isTask) {
             CompletionControl(entry.status, animate, controlSize) {
-                controller.perform("toggle", "id" to entry.id, "completed" to it)
+                controller.completeTask(entry, it)
             }
         }
-        if (mobile && entry.attachments.isNotEmpty()) {
+        if (entry.subtasks.isNotEmpty() || mobile && entry.attachments.isNotEmpty()) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     EntryWords(entry, section, sourceGroup, showCreatedDate, expanded, { expanded = !expanded },
                         Modifier.weight(1f), controlSize)
                     EntryMenu(controller, entry, section, size = controlSize)
                 }
-                EntryAttachments(controller, section, entry)
+                if (entry.subtasks.isNotEmpty()) {
+                    key(entry.id) {
+                        SubtaskList(controller, entry.subtasks, section == "repeat_tasks") { items ->
+                            controller.perform("subtasks", "section" to section, "id" to entry.id, "subtasks" to items.toFields())
+                        }
+                    }
+                }
+                if (entry.attachments.isNotEmpty()) EntryAttachments(controller, section, entry)
             }
         } else {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -84,7 +91,7 @@ internal fun EntryCard(
 }
 
 @Composable
-private fun CompletionControl(checked: Boolean, motion: Boolean, size: Dp, change: (Boolean) -> Unit) {
+internal fun CompletionControl(checked: Boolean, motion: Boolean, size: Dp, change: (Boolean) -> Unit) {
     val colors = LocalDiaryColors.current
     val progress by animateFloatAsState(if (checked) 1f else 0f, if (motion) tween(150) else snap(), label = "Отметка дела")
     Box(Modifier.size(size).clip(CircleShape).toggleable(checked, role = Role.Checkbox, onValueChange = change)
@@ -136,7 +143,9 @@ private fun EntryWords(
             TaskBadge(DiarySymbol.REPEAT, repeat, colors.muted)
             if (entry.disabled) TaskBadge(DiarySymbol.PAUSE, "Повтор отключён", colors.warning)
         }
-        if (section == "postponed" && entry.date.isNotBlank()) TaskBadge(DiarySymbol.TODAY, "Появится ${entry.date}", colors.muted)
+        if (section == "postponed" && entry.date.isNotBlank()) {
+            TaskBadge(DiarySymbol.TODAY, "Появится ${entry.date} ${entry.appearanceTime}".trimEnd(), colors.muted)
+        }
         if (sourceGroup != null) TaskBadge(DiarySymbol.FOLDER, sourceGroup, colors.muted)
     }
 }
@@ -222,7 +231,11 @@ internal fun EntryMenu(controller: DiaryController, entry: Entry, section: Strin
             }
             MenuAction("Скопировать", DiarySymbol.CONTENT_COPY) { close { scope.launch { controller.platform.copyText(entry.title) } } }
             if (section == "tasks") MenuAction("Сделать повторяющимися", DiarySymbol.REPEAT) {
-                close { beforeChange(); controller.editor = EditorData("repeat_tasks", entry.group, seedText = entry.title) }
+                close {
+                    beforeChange()
+                    controller.editor = EditorData("repeat_tasks", entry.group, seedText = entry.title,
+                        seedSubtasks = entry.subtasks.map { Subtask(it.name) })
+                }
             }
             if (section == "repeat_tasks") MenuAction(if (entry.disabled) "Включить повтор" else "Отключить повтор",
                 if (entry.disabled) DiarySymbol.PLAY_ARROW else DiarySymbol.PAUSE) {

@@ -62,6 +62,23 @@ class ExecutionPeriodColor:
             await asyncio.sleep(delay)
 
 
+def format_clock_field(front, field, previous):
+    value = field.value or ""
+    formatted = value
+    if not re.fullmatch(r"[0-9]{0,2}:[0-9]{0,2}", value):
+        digits = value.replace(":", "")[:4]
+        formatted = f"{digits[:2]}:{digits[2:]}" if len(digits) >= 2 else digits
+        # Backspace immediately after the automatically inserted colon erases an hour digit.
+        if len(value) == 2 and formatted == previous:
+            formatted = digits[:1]
+    if formatted != value:
+        field.value = formatted
+        caret = 2 if formatted == previous else len(formatted)
+        field.selection = ft.TextSelection(base_offset=caret, extent_offset=caret)
+        front._update_control(field)
+    return formatted
+
+
 class ExecutionPeriodEditor:
     def __init__(self, front, metadata=None, *, visible=False):
         self.front = front
@@ -118,22 +135,7 @@ class ExecutionPeriodEditor:
         self.control = ft.Column(controls, spacing=8, visible=visible)
 
     def _format_time(self, key):
-        field = self.time_fields[key]
-        value = field.value or ""
-        previous = self._typed_times[key]
-        formatted = value
-        if not re.fullmatch(r"[0-9]{0,2}:[0-9]{0,2}", value):
-            digits = value.replace(":", "")[:4]
-            formatted = f"{digits[:2]}:{digits[2:]}" if len(digits) >= 2 else digits
-            # Backspace immediately after the automatically inserted colon erases an hour digit.
-            if len(value) == 2 and formatted == previous:
-                formatted = digits[:1]
-        self._typed_times[key] = formatted
-        if formatted != value:
-            field.value = formatted
-            caret = 2 if formatted == previous else len(formatted)
-            field.selection = ft.TextSelection(base_offset=caret, extent_offset=caret)
-            self.front._update_control(field)
+        self._typed_times[key] = format_clock_field(self.front, self.time_fields[key], self._typed_times[key])
 
     def reset(self, selected_date=None, *, times=None):
         self.date_field.value = selected_date.strftime("%d-%m-%Y") if selected_date else ""

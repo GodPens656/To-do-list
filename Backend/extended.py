@@ -9,8 +9,8 @@ import threading
 import uuid
 import zipfile
 from PIL import Image, UnidentifiedImageError
-from .core import Backend, local_today
-from .validation import should_collapse_task, text_length_error
+from .core import Backend, local_now, local_today
+from .validation import normalize_subtasks, should_collapse_task, text_length_error
 from .security import hash_password, verify_password
 from .schedule import build_schedule, normalize_weekdays
 from .cloud import Cloud
@@ -773,6 +773,7 @@ class Backend2:
             "execution_start": metadata.get("execution_start") or "",
             "execution_end": metadata.get("execution_end") or "",
             "attachments": deepcopy(metadata.get("attachments") or []),
+            "subtasks": normalize_subtasks(metadata.get("subtasks"), reset=True),
         })
         self._save(data)
         self.cloud.alg_for_redact()
@@ -845,6 +846,7 @@ class Backend2:
             "execution_start": item.get("execution_start") or "",
             "execution_end": item.get("execution_end") or "",
             "attachments": deepcopy(item.get("attachments") or []),
+            "subtasks": normalize_subtasks(item.get("subtasks"), reset=kind == "repeat"),
             "schedule_origin": {"kind": kind, "date": occurrence_date, "template_id": item["id"]},
         }
 
@@ -937,6 +939,7 @@ class Backend2:
                 "execution_start": item.get("execution_start") or "",
                 "execution_end": item.get("execution_end") or "",
                 "attachments": deepcopy(item.get("attachments") or []),
+                "subtasks": deepcopy(item.get("subtasks") or []),
                 "disabled": bool(item.get("disabled", False)),
             }
             itog.append((task_text, repeat_type, repeat_value, group_id, task_id, metadata))
@@ -980,6 +983,8 @@ class Backend2:
                 item["group"] = group_id
                 if metadata is not None:
                     item.update(metadata)
+                    if "subtasks" in metadata:
+                        self.back._set_subtasks(item, metadata["subtasks"], reset=True)
                 item["collapse"] = bool(collapse_by_length or item.get("collapse", False))
                 found = True
         if found:
@@ -993,13 +998,22 @@ class Backend2:
         except (TypeError, ValueError):
             return None
 
+    @staticmethod
+    def valid_appearance_time(value):
+        if value == "":
+            return True
+        try:
+            return datetime.strptime(value, "%H:%M").strftime("%H:%M") == value
+        except (TypeError, ValueError):
+            return False
+
     def create_postponed_task(self, task, planned_date, group_id='default', metadata=None):
         if text_length_error(task):
             return False
         collapse = should_collapse_task(task, (metadata or {}).get("collapse", False))
         task = task.replace('\n', '{N}')
         normal_date = self._normalize_postponed_date(planned_date)
-        if normal_date is None:
+        if normal_date is None or not self.valid_appearance_time((metadata or {}).get("appearance_time", "")):
             return False
 
         today_str = local_today(self.web, self.page).strftime('%d-%m-%Y')
@@ -1010,6 +1024,7 @@ class Backend2:
             "id": task_id,
             "name": task,
             "date": normal_date.strftime("%d-%m-%Y"),
+            "appearance_time": metadata.get("appearance_time", ""),
             "collapse": collapse,
             "reminder": bool(metadata.get("reminder", False)),
             "group": group_id,
@@ -1021,6 +1036,7 @@ class Backend2:
             "execution_start": metadata.get("execution_start") or "",
             "execution_end": metadata.get("execution_end") or "",
             "attachments": deepcopy(metadata.get("attachments") or []),
+            "subtasks": normalize_subtasks(metadata.get("subtasks")),
         })
         self._save(data)
         self.cloud.alg_for_redact()
@@ -1039,6 +1055,7 @@ class Backend2:
             # при построении строки интерфейса.
             task_text = name.replace('{N}', '\n')
             metadata = {
+                "appearance_time": item.get("appearance_time") or "",
                 "created_date": item.get("created_date") or today_str,
                 "collapse": bool(item.get("collapse", False)),
                 "reminder": bool(item.get("reminder", False)),
@@ -1049,11 +1066,12 @@ class Backend2:
                 "execution_start": item.get("execution_start") or "",
                 "execution_end": item.get("execution_end") or "",
                 "attachments": deepcopy(item.get("attachments") or []),
+                "subtasks": deepcopy(item.get("subtasks") or []),
             }
             itog.append((task_text, item.get("date", ""), item.get("group", "default") or "default", item.get("id"), metadata))
         return itog
 
-    def delete_postponed_task(self, name_task, planned_date, group_id=None):
+    def delete_postponed_task(self, name_task, planned_date, group_id=None, task_id=None):
         task_for_delete = name_task.replace('\n', '{N}')
         data = self._load()
         data["postponed"] = [
@@ -1061,6 +1079,7 @@ class Backend2:
             if not (
                 item.get("name") == task_for_delete
                 and item.get("date") == planned_date
+                and (task_id is None or item.get("id") == task_id)
                 and (group_id is None or item.get("group") == group_id)
             )
         ]
@@ -1073,7 +1092,7 @@ class Backend2:
             return False
         collapse_by_length = should_collapse_task(task)
         normalized_date = self._normalize_postponed_date(planned_date)
-        if normalized_date is None:
+        if normalized_date is None or not self.valid_appearance_time((metadata or {}).get("appearance_time", "")):
             return False
         task = task.replace('\n', '{N}')
         data = self._load()
@@ -1085,6 +1104,8 @@ class Backend2:
                 item["group"] = group_id
                 if metadata is not None:
                     item.update(metadata)
+                    if "subtasks" in metadata:
+                        self.back._set_subtasks(item, metadata["subtasks"])
                 item["collapse"] = bool(collapse_by_length or item.get("collapse", False))
                 found = True
         if found:
@@ -1098,12 +1119,14 @@ class Backend2:
             today = local_today(self.web, self.page)
             data = self._load_schedule_templates("postponed")
             tasks = self._due_postponed_tasks(data, today)
+            if not tasks:
+                return []
             self._save_scheduled_tasks(data, ((name, group, meta) for name, _, group, meta in tasks), today)
-        if tasks or self.cloud.connect:
-            self.cloud.alg_for_redact()
+        self.cloud.alg_for_redact()
         return tasks
 
     def _due_postponed_tasks(self, data, today):
+        current_time = local_now(self.web, self.page).strftime("%H:%M")
         ready_tasks = []
         remaining = []
         for item in data["postponed"]:
@@ -1114,7 +1137,9 @@ class Backend2:
                 continue
             planned_date = item.get("date", "")
             parsed_date = self._normalize_postponed_date(planned_date)
-            if parsed_date is None or parsed_date > today or text_length_error(name):
+            appearance = item.get("appearance_time") or ""
+            if (parsed_date is None or parsed_date > today or text_length_error(name)
+                    or (parsed_date == today and self.valid_appearance_time(appearance) and appearance > current_time)):
                 remaining.append(item)
                 continue
             metadata = self._scheduled_task_metadata(item, today, "postponed", parsed_date.strftime("%d-%m-%Y"))

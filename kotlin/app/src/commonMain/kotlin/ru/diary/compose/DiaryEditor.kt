@@ -36,6 +36,7 @@ import kotlin.time.Instant
 internal data class EditorData(
     val section: String, val group: String, val entry: Entry? = null, val seedText: String = "",
     val initialDate: String = "", val initialHour: Int? = null,
+    val seedSubtasks: List<Subtask> = emptyList(),
 )
 
 private data class DraftAttachment(val file: LocalFile, val link: AttachmentLink)
@@ -55,6 +56,7 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
     val groups = state.groups.filter { it.type == if (note) "notes" else "tasks" }
     var group by remember(editor) { mutableStateOf(editor.group) }
     var text by remember(editor) { mutableStateOf(entry?.title ?: editor.seedText) }
+    var subtasks by remember(editor) { mutableStateOf(entry?.subtasks ?: editor.seedSubtasks) }
     var priority by remember(editor) { mutableStateOf(entry?.priority ?: "Неважно") }
     var reminder by remember(editor) { mutableStateOf(entry?.reminder ?: false) }
     var collapsed by remember(editor) { mutableStateOf(entry?.collapse ?: false) }
@@ -63,6 +65,7 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
     }
     var deadline by remember(editor) { mutableStateOf(entry?.deadline.orEmpty()) }
     var planned by remember(editor) { mutableStateOf(entry?.date ?: today().legacyText()) }
+    var appearanceTime by remember(editor) { mutableStateOf(entry?.appearanceTime.orEmpty()) }
     var repeatMode by remember(editor) { mutableStateOf(entry?.repeatType ?: "day") }
     var days by remember(editor) { mutableStateOf(entry?.deadlineDays.orEmpty()) }
     var repeatValue by remember(editor) { mutableStateOf(when (val value = entry?.repeatValue) {
@@ -131,6 +134,8 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                 "Выберите дату и укажите время начала и конца выполнения."
             mode == "deadline" && !repeating && legacyDate(deadline) == null -> "Выберите дедлайн."
             postponed && legacyDate(planned) == null -> "Выберите дату появления дела."
+            postponed && appearanceTime.isNotEmpty() && !timeFormat.matches(appearanceTime) ->
+                "Введите время появления от 00:00 до 23:59."
             else -> ""
         }
         if (validation.isNotEmpty()) return
@@ -138,11 +143,12 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
             val fields = arrayOf("section" to editor.section, "group" to group,
                 "id" to entry?.id, "text" to text, "kept" to kept.map(Attachment::id),
                 "priority" to if (mode == "priority") priority else "Неважно",
-                "reminder" to reminder, "collapse" to collapsed,
+                "reminder" to reminder, "collapse" to collapsed, "subtasks" to subtasks.toFields(),
                 "info_type" to mode, "deadline" to if (mode == "deadline" && !repeating) deadline else "",
                 "execution_start" to if (period != null) "${period}T$startTime" else "",
                 "execution_end" to if (periodEnd != null) "${periodEnd}T$endTime" else "",
                 "planned" to planned, "repeat_type" to repeatMode, "repeat_value" to repeatValue,
+                "appearance_time" to appearanceTime,
                 "deadline_days" to if (mode == "deadline") days else "",
             )
             val files = added.map { it.file }
@@ -213,6 +219,7 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                     }
                 }
             }
+            if (!note) SubtaskList(controller, subtasks, repeating, editing = true) { subtasks = it }
             if (mode == "deadline" && !repeating && !note) {
                 DiaryDate(deadline, { deadline = it }, "Дедлайн дела")
             }
@@ -238,7 +245,13 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                     else -> "Интервал в днях"
                 }, numeric = repeatMode != "year")
             }
-            if (postponed) DiaryDate(planned, { planned = it }, "Дата появления")
+            if (postponed) {
+                DiaryDate(planned, { planned = it }, "Дата появления")
+                DiaryField(appearanceTime, {
+                    appearanceTime = formatClockInput(it, appearanceTime)
+                    validation = ""
+                }, "Время появления · ЧЧ:ММ (необязательно)", numeric = true)
+            }
             if (!note) ControlledCategory("Дополнительная информация", DiarySymbol.INFO_OUTLINE, infoOpen, { infoOpen = it }) {
                 EditorCheckbox("Напоминать о деле", reminder) { reminder = it }
                 Text("Выберите дополнительную информацию о деле", style = MaterialTheme.typography.bodyLarge)

@@ -74,7 +74,7 @@ def test_lazy_menu_preserves_items_bindings_and_theme(effect, phone, show_checkb
     assert isinstance(checkbox, ft.Checkbox) is show_checkbox
     assert all(item.icon.size == 18 for item in items)
     assert all(item.label_text_style.size == front.utils.libs.text_size(14) for item in items)
-    appearance = card.content.controls[-1 if phone else 0]
+    appearance = card.content.controls[-1 if phone or show_checkbox else 0]
     original = front.utils.libs.prepare(ft.PopupMenuButton(icon_color=front.utils.libs.FletIconColor))
     themed = appearance.theme.popup_menu_theme
     assert (themed.color, themed.shape, themed.shadow_color, themed.elevation) == (

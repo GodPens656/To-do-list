@@ -17,6 +17,7 @@ from .schedule import (
     KINDS, WEEKDAYS, schedule_cell_fills, schedule_mode_switch, schedule_width, show_schedule_entries,
 )
 from .typography import FONT_ASSETS
+from .subtasks import confirm_completion
 
 
 MONTH_NAMES = (
@@ -289,13 +290,17 @@ class DailyTaskSchedule:
         task = self._tasks_by_id.get(entry.task_id, {}) if interactive else {}
         card, _, checkbox = self.front._create_task_card(
             entry.name, entry.completed, entry.task_id, on_saved=self._task_saved,
+            subtasks=task.get("subtasks"), refresh_subtasks=self.refresh,
             on_deleted=self._task_deleted, before_open=self._close_hour_dialog,
             interactive=interactive, compact=compact, extra_details=details,
             attachments=None if compact else task.get("attachments"),
             collapse=not compact and task.get("collapse", False),
         )
         checkbox.semantics_label = f"Выполнено: {entry.name}"
-        checkbox.on_change = lambda _: self.set_completed(entry.task_id, checkbox.value)
+        checkbox.on_change = lambda _: confirm_completion(
+            self.libs, checkbox, task.get("subtasks") or [],
+            lambda: self.set_completed(entry.task_id, checkbox.value),
+        )
         card.tooltip = f"{entry.name}\n{time_range}\n{self.groups[entry.group]}"
         card.on_click = lambda _: self.show_entry(entry)
         card.data = entry
@@ -340,12 +345,16 @@ class DailyTaskSchedule:
             )
         card, _, checkbox = self.front._create_task_card(
             entry.name, entry.completed, entry.task_id, on_saved=self._task_saved,
+            subtasks=task.get("subtasks"), refresh_subtasks=self.refresh,
             on_deleted=self._task_deleted,
             attachments=task.get("attachments"), collapse=task.get("collapse", False),
             **card_options,
         )
         checkbox.semantics_label = f"Выполнено: {entry.name}"
-        checkbox.on_change = lambda _: self.set_completed(entry.task_id, checkbox.value)
+        checkbox.on_change = lambda _: confirm_completion(
+            self.libs, checkbox, task.get("subtasks") or [],
+            lambda: self.set_completed(entry.task_id, checkbox.value),
+        )
         card.on_click = show_details
         card.data = entry
         return card

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Календарь дел</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6fa;color:#192338;font:15px/1.45 'Segoe UI',Arial,sans-serif}
+main{width:min(1360px,96%);margin:32px auto}
+header,nav,.line,.tools,.filters,button,.entry,label{display:flex;align-items:center;gap:10px}
+header,.line{justify-content:space-between}h1,h2,h3,p{margin:0}h1{font-size:30px;letter-spacing:-1px}h2{font-size:22px;letter-spacing:-.6px}h3{font-size:16px}
+button,input,select{font:inherit;color:inherit;background:white;border:1px solid #dfe4ec;border-radius:11px;padding:9px 13px;min-height:40px;min-width:0}
+button{cursor:pointer;justify-content:center;font-size:14px;font-weight:500}button:hover{filter:brightness(.96)}button:focus-visible{outline:3px solid #628aff}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.primary,.filters button[aria-pressed=true]{background:#244fc6;color:white;border-color:#244fc6}
+.filters{flex-wrap:wrap;margin:22px 0;gap:8px}.filters button{border-radius:24px}
+i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c);flex:none}
+[aria-pressed=true] i{box-shadow:0 0 0 2px #ffffff90}
+article{display:grid;grid-template-columns:minmax(0,1fr) 355px;gap:16px;align-items:start}
+section,aside,dialog{background:white;border:1px solid #e1e6ef;border-radius:20px;padding:22px;box-shadow:0 4px 14px #25365a04;min-width:0}
+nav{justify-content:space-between;flex-wrap:wrap;margin-bottom:20px}
+.tools{gap:5px}.tools button{padding:7px 10px}.tools h2{margin-left:8px}
+.switch{display:flex;background:#f1f3f7;padding:4px;border-radius:12px}
+.switch button{border:0;background:transparent;color:#566177;min-height:34px;padding:6px 13px;border-radius:9px}
+.switch button[aria-pressed=true]{background:white;color:#193e9e;box-shadow:0 1px 5px #14284620;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+.weekday{text-align:center;color:#66738b;font-size:13px;padding:4px 0 9px}
+.cell{flex-direction:column;justify-content:flex-start;align-items:stretch;padding:7px;gap:6px;min-height:99px;border-color:#e8ebf1;border-radius:12px;text-align:left}
+.cell b{font-size:14px;font-weight:600;display:grid;place-items:center;width:25px;height:25px;border-radius:50%}
+.weekend{background:#f8f9fc}.muted{opacity:.42}.chosen{outline:2px solid #315ee0;outline-offset:-2px;background:#eff4ff}.today b,.mini .today{background:#2854d1;color:white}
+.dots{display:flex;gap:4px;justify-content:center;flex-wrap:wrap}
+.chip{display:block;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:3px 6px;font-size:12px;font-weight:500;color:var(--c);background:var(--bg);border-radius:6px}
+small,p,footer{font-size:13px;color:#636f83}aside p{margin:4px 0 18px}
+.item{border-top:1px solid #e9ecf3;padding:16px 0}
+.entry{gap:8px;align-items:flex-start}.entry button,.plain{padding:0;border:0;min-height:30px;background:transparent;text-align:left;justify-content:flex-start}
+.entry button{display:block;flex:1;overflow-wrap:anywhere;font-weight:600;font-size:16px}
+.entry input,label input{accent-color:#2855c9;width:18px;height:18px;min-height:0;margin:6px 0;flex:none}
+.entry input:checked+button{text-decoration:line-through;color:#67758a}
+.meta{display:flex;align-items:center;gap:6px;margin:5px 0 0 26px;color:#59667b;font-size:13px}
+details{margin:12px 0 0 26px}summary{cursor:pointer;color:#2851bd;font-size:14px;font-weight:500}
+progress{display:block;width:100%;height:5px;margin:10px 0;accent-color:#2855c9;border:none}
+progress::-webkit-progress-bar{background:#e8edf5;border-radius:6px}progress::-webkit-progress-value{background:#2855c9;border-radius:6px}
+label{cursor:pointer;font-size:14px;min-height:37px;overflow-wrap:anywhere}label:has(:checked){text-decoration:line-through;color:#697589}
+footer{margin:16px 4px}.agenda{width:100%;margin-bottom:6px;justify-content:flex-start;padding:12px;text-align:left;flex-wrap:wrap}
+.agenda strong{min-width:70px}.agenda .chip{font-size:14px}
+.year{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.month{display:block;padding:10px;text-align:left}.mini{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin-top:8px}
+.mini span{font-size:11px;line-height:20px;text-align:center;border-radius:5px;color:#758299}.mini .busy{background:#e5edfe;color:#2350aa}.mini .full{background:#b6cdfd;color:#143773}
+dialog{color:inherit;width:min(420px,96%)}dialog::backdrop{background:#15244455}
+dialog label{display:block;margin:14px 0}dialog input,dialog select,textarea{width:100%;margin-top:5px;font:inherit;min-height:42px}
+textarea{border-radius:10px;border:1px solid #dfe4ec;padding:9px;resize:vertical}
+dialog p{margin:12px 0}.empty{padding:26px 0}#pause{margin-top:14px;width:100%}
+@media(max-width:1050px){article{grid-template-columns:minmax(0,1fr) 310px}section,aside{padding:15px}.cell{padding:5px}.year{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:850px){article{grid-template-columns:1fr}main{margin:14px auto}.filters{margin:14px 0}.filters button{font-size:13px;padding:6px 10px;min-height:36px}h1{font-size:24px}header{flex-wrap:wrap}.switch{width:100%}.switch button{flex:1}.tools{width:100%}.tools h2{margin-left:auto;font-size:19px}}
+@media(max-width:600px){.cell .chip{display:none}.cell{min-height:53px;align-items:center;padding:4px 0;gap:4px}.cell i{width:6px;height:6px}.dots{gap:2px}.grid{gap:3px}section{padding:12px}.switch button{padding:5px}.year{gap:5px}.month{padding:4px}.mini span{font-size:10px}.mini{gap:0}nav{margin-bottom:7px}article{gap:10px}header button{padding:7px 9px}h1{font-size:21px}}
+</style>
+<main><header><h1>Календарь дел</h1><button class="primary" onclick="edit()">＋ Новое дело</button></header>
+<div id="filters" class="filters" aria-label="Частота повторения"></div>
+<article><section><nav><div class="tools"><button onclick="go(today)">Сегодня</button><button aria-label="Назад" onclick="move(-1)">❮</button><button aria-label="Вперёд" onclick="move(1)">❯</button><h2 id="period"></h2></div><div id="views" class="switch"></div></nav><div id="calendar"></div></section>
+<aside id="panel"></aside></article>
+<footer class="line"><span>Демо · 14 декабря 2026 года. Нажмите на название дела, чтобы изменить расписание.</span><button onclick="location.reload()">Сбросить</button></footer></main>
+<dialog id="modal"><form id="form"></form></dialog>
+<script>
+const $=id=>document.getElementById(id), esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+const types=['Все','Ежедневные','Еженедельные','Ежемесячные','Ежегодные','Отложенные']
+const freq=['','Каждый день','Каждую неделю','Каждый месяц','Каждый год','Один раз']
+const colors=['','#12765b','#2857bc','#8146b0','#ab5011','#ac395c'],bg=['','#e3f6ed','#e6eeff','#f2e9fc','#fff0da','#fce6ed']
+const style=k=>'style="--c:'+colors[k]+';--bg:'+bg[k]+'"'
+const dot=k=>'<i '+style(k)+'></i>'
+const modes=['День','Неделя','Месяц','Год'],week=['Пн','Вт','Ср','Чт','Пт','Сб','Вс']
+const months='Январь Февраль Март Апрель Май Июнь Июль Август Сентябрь Октябрь Ноябрь Декабрь'.split(' ')
+const date=s=>new Date(s+'T12:00'),key=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
+const add=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n,12),mon=d=>add(d,-((d.getDay()+6)%7))
+const fmt=(d,month='long')=>d.toLocaleDateString('ru',{day:'numeric',month})
+const today='2026-12-14'
+let selected=date(today),mode=2,filter=0
+let tasks=[
+['Зарядка',1,'2026-01-01','07:30',[]],
+['План недели',2,'2026-01-05','09:00',['Собрать задачи','Расставить приоритеты','Внести встречи в календарь']],
+['Оплатить счета',3,'2026-01-14','13:00',[]],
+['Продлить полис',4,'2024-12-14','16:00',[]],
+['Забрать заказ',5,today,'18:30',[]],
+['Тренировка',2,'2026-01-07','19:00',[]],
+['Уборка',2,'2026-01-03','11:00',['Кухня','Ванная','Гостиная']],
+['Отчёт',3,'2026-01-25','15:00',['Сверить суммы','Отправить файл']],
+['Купить билеты',5,'2026-12-08','12:00',[]],
+['Подарки',4,'2025-12-20','14:00',[]],
+['Бюджет',3,'2026-01-01','10:00',[]],
+['Проверить подписки',4,'2025-04-04','12:00',[]],
+['Отпуск',4,'2025-07-07','10:00',[]]]
+let checks={[today+'-1']:[true]},paused=new Set()
+function events(d){
+ let s=key(d)
+ return tasks.map(([name,k,start,time,steps],id)=>({name,k,start,time,steps,id})).filter(({k,start,id})=>
+ (!filter||k===filter)&&!paused.has(id)&&s>=start&&[false,true,d.getDay()===date(start).getDay(),s.slice(8)===start.slice(8),s.slice(5)===start.slice(5),s===start][k]).sort((a,b)=>a.time.localeCompare(b.time))
+}
+function go(s){selected=date(s);render()}
+function shift(d,n){let y=d.getFullYear(),m=d.getMonth()+n;return new Date(y,m,Math.min(d.getDate(),new Date(y,m+1,0).getDate()),12)}
+function move(n){selected=mode<2?add(selected,n*(mode?7:1)):shift(selected,n*(mode===2?1:12));render()}
+const chip=e=>'<span class="chip" '+style(e.k)+'>'+esc(e.name)+'</span>'
+function cell(d,m){
+ let s=key(d),a=events(d),kinds=[...new Set(a.map(e=>e.k))],names=a.filter(e=>e.k!==1||filter===1)
+ let hint=fmt(d)+' · '+a.map(e=>e.name).join(', ')
+ return '<button title="'+esc(hint)+'" aria-label="'+esc(hint)+'" class="cell '+(s===today?'today ':'')+(s===key(selected)?'chosen ':'')+(d.getMonth()!==m?'muted ':d.getDay()%6===0?'weekend':'')+'" onclick="go(\''+s+'\')"><div class="line"><b>'+d.getDate()+'</b></div><div class="dots">'+kinds.map(dot).join('')+'</div>'+names.slice(0,2).map(chip).join('')+'</button>'
+}
+function monthGrid(y,m){
+ let first=new Date(y,m,1,12),start=mon(first),end=new Date(y,m+1,0,12)
+ let days=Math.ceil((end.getDate()+(first.getDay()+6)%7)/7)*7
+ return '<div class="grid">'+week.map(w=>'<div class="weekday">'+w+'</div>').join('')+Array.from({length:days},(_,i)=>cell(add(start,i),m)).join('')+'</div>'
+}
+function yearGrid(y){
+ return '<div class="year">'+months.map((name,m)=>{
+ let html='<button class="month" onclick="selected=shift(selected,'+(m-selected.getMonth())+');mode=2;render()"><strong>'+name+'</strong><div class="mini">'
+ for(let d=new Date(y,m,1,12);d.getMonth()===m;d=add(d,1)){
+ let count=events(d).length
+ html+='<span style="grid-column:'+((d.getDay()+6)%7+1)+'" class="'+(key(d)===today?'today':count>1?'full':count?'busy':'')+'">'+d.getDate()+'</span>'
+ }
+ return html+'</div></button>'
+ }).join('')+'</div><p>Чем темнее день, тем больше дел. Выберите месяц, чтобы открыть его.</p>'
+}
+function agenda(d){
+ let a=events(d)
+ if(mode===0)return a.map(e=>'<button class="agenda" onclick="edit('+e.id+')"><strong>'+e.time+'</strong>'+chip(e)+'<small>'+freq[e.k]+'</small></button>').join('')||'<p class="empty">На эту дату дел нет</p>'
+ return Array.from({length:7},(_,i)=>{
+ let day=add(mon(d),i),s=key(day)
+ return '<button class="agenda '+(s===key(d)?'chosen':'')+'" onclick="go(\''+s+'\')"><strong>'+week[i]+', '+fmt(day,'short')+'</strong>'+(events(day).map(chip).join('')||'Нет дел')+'</button>'
+ }).join('')
+}
+function state(id){return checks[key(selected)+'-'+id]??=[]}
+function mark(id,j,v){
+ let a=state(id),len=tasks[id][4].length
+ if(j<0){
+ if(v&&len&&!confirm('Завершить дело со всеми подзадачами за '+fmt(selected)+'?')){panel();return}
+ for(let i=0;i<Math.max(1,len);i++)a[i]=v
+ }else a[j]=v
+ panel()
+}
+function item({id,name,k,time,steps}){
+ let a=state(id),n=a.filter(Boolean).length,done=n===Math.max(steps.length,1)
+ return '<div class="item"><div class="entry"><input type="checkbox" aria-label="'+esc(name)+'" '+(done?'checked':'')+' onchange="mark('+id+',-1,this.checked)"><button onclick="edit('+id+')">'+esc(name)+'</button><small>'+time+'</small></div><div class="meta">'+dot(k)+(k===5?'Отложено':freq[k])+'</div>'+
+ (steps.length?'<details open><summary>Подзадачи · '+n+' из '+steps.length+'</summary><progress max="'+steps.length+'" value="'+n+'"></progress>'+steps.map((s,i)=>'<label><input type="checkbox" '+(a[i]?'checked':'')+' onchange="mark('+id+','+i+',this.checked)">'+esc(s)+'</label>').join('')+'</details>':'')+'</div>'
+}
+function panel(){
+ let a=events(selected)
+ $('panel').innerHTML='<h2>'+fmt(selected)+' '+selected.getFullYear()+'</h2><p>'+selected.toLocaleDateString('ru',{weekday:'long'}).replace(/^./,s=>s.toUpperCase())+' · Всего дел — '+a.length+'</p>'+(a.map(item).join('')||'<p>На эту дату по выбранному фильтру дел нет.</p>')+
+ (paused.size?'<h3>На паузе</h3>'+[...paused].map(i=>'<button class="agenda" onclick="toggle('+i+')">▷ Возобновить · '+esc(tasks[i][0])+'</button>').join(''):'')
+}
+function render(){
+ $('filters').innerHTML=types.map((s,i)=>'<button aria-pressed="'+(filter===i)+'" onclick="filter='+i+';render()">'+(i?dot(i):'')+s+'</button>').join('')
+ $('views').innerHTML=modes.map((s,i)=>'<button aria-pressed="'+(mode===i)+'" onclick="mode='+i+';render()">'+s+'</button>').join('')
+ let y=selected.getFullYear(),m=selected.getMonth()
+ $('period').textContent=[fmt(selected)+' '+y,fmt(mon(selected),'short')+' – '+fmt(add(mon(selected),6),'short'),months[m]+' '+y,y][mode]
+ $('calendar').innerHTML=mode===2?monthGrid(y,m):mode===3?yearGrid(y):agenda(selected)
+ panel()
+}
+function toggle(id){if(paused.has(id))paused.delete(id);else paused.add(id);$('modal').close();render()}
+function edit(id){
+ let [name,k,start,time,steps]=tasks[id]||['',filter||2,key(selected),'10:00',[]]
+ let f=$('form')
+ f.innerHTML='<h2>'+(id==null?'Новое дело':'Расписание дела')+'</h2><label>Название<input name="titleText" required maxlength="80" value="'+esc(name)+'"></label><label>Как часто<select name="kind">'+freq.slice(1).map((s,i)=>'<option value="'+(i+1)+'" '+(k===i+1?'selected':'')+'>'+s+(i===4?' (отложить)':'')+'</option>').join('')+'</select></label><div class="line"><label>Первая дата<input name="start" type="date" required value="'+start+'"></label><label>Время<input name="time" type="time" required value="'+time+'"></label></div><label>Подзадачи, по одной в строке<textarea name="steps" rows="3">'+esc(steps.join('\n'))+'</textarea></label><p>День недели и число задаёт первая дата. Изменения применятся ко всей серии. Изменение списка подзадач сбросит отметки серии в макете.</p><div class="line"><button type="button" onclick="modal.close()">Отмена</button><button class="primary">Сохранить</button></div>'+(id!=null&&k!==5?'<button type="button" id="pause" onclick="toggle('+id+')">Приостановить повтор</button>':'')
+ f.onsubmit=e=>{
+ e.preventDefault()
+ let a=f.elements,n=a.titleText.value.trim(),r=+a.kind.value,s=a.start.value,sub=a.steps.value.split('\n').map(x=>x.trim()).filter(Boolean)
+ if(!n){a.titleText.focus();return}
+ if(steps.join('\n')!==sub.join('\n'))for(let key in checks)if(key.endsWith('-'+id))delete checks[key]
+ tasks[id??tasks.length]=[n,r,s,a.time.value,sub]
+ if(filter)filter=r
+ $('modal').close()
+ if(id==null||s!==start||r!==k)go(s);else render()
+ }
+ $('modal').showModal()
+}
+render()
+</script></html>

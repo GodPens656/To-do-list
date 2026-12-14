@@ -278,7 +278,7 @@ class Diary:
         if deadline:
             deadline = datetime.strptime(deadline, "%d-%m-%Y").strftime("%d-%m-%Y")
         metadata = {key: fields[key] for key in ("priority", "reminder", "collapse",
-                    "execution_start", "execution_end", "info_type") if key in fields}
+                    "execution_start", "execution_end", "info_type", "subtasks") if key in fields}
         if (metadata.get("execution_start") or metadata.get("execution_end")) and not execution_period_bounds(metadata):
             raise ValueError("Укажите начало и конец периода в формате ГГГГ-ММ-ДДTЧЧ:ММ. Конец должен быть позже начала.")
         metadata.update(deadline=deadline, attachments=attachments)
@@ -298,6 +298,8 @@ class Diary:
             else:
                 _require(self.extended.create_repeat_task(text, repeat_type, repeat_value, group, metadata))
         elif section == "postponed":
+            if "appearance_time" in fields:
+                metadata["appearance_time"] = fields["appearance_time"]
             planned = datetime.strptime(fields["planned"], "%d-%m-%Y").strftime("%d-%m-%Y")
             if id:
                 _require(self.extended.update_postponed_task(id, text, planned, group, metadata))
@@ -446,6 +448,7 @@ class Diary:
             "delete": lambda: self.delete(**fields),
             "delete_tasks": lambda: self.delete_tasks(**fields),
             "reorder": lambda: self.reorder(**fields),
+            "subtasks": lambda: _require(back.update_subtasks(**fields), "Дело уже удалено."),
             "toggle": lambda: back.redact_statusB(fields["id"], fields["completed"]),
             "repeat_disabled": lambda: self.extended.set_repeat_task_disabled(fields["id"], fields["disabled"]),
             "undo": back.undo_last_action,

@@ -271,8 +271,8 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
             }
             ControlledCategory("Прикрепление файлов", DiarySymbol.ATTACH_FILE, attachmentsOpen, { attachmentsOpen = it }) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DiaryAction("Прикрепить файл", icon = DiarySymbol.ATTACH_FILE) {
-                        controller.work { controller.platform.pickFile("*/*")?.let { addFiles(listOf(it)) } }
+                    DiaryAction(if (controller.platform.mobile) "Прикрепить файл" else "Прикрепить файлы", icon = DiarySymbol.ATTACH_FILE) {
+                        controller.work { addFiles(controller.platform.pickAttachments()) }
                     }
                     DiaryAction("Вставить из буфера", icon = DiarySymbol.CONTENT_COPY, onClick = ::pasteAttachments)
                 }

@@ -10,6 +10,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.sun.jna.Native
+import com.sun.jna.platform.win32.COM.COMException
 import diary.app.generated.resources.Res
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.swing.Swing
@@ -59,8 +61,8 @@ fun main() = application {
                 if (event.key == Key.Escape && event.type == KeyEventType.KeyUp && back != null) { back(); true } else false
             }) {
             DisposableEffect(window) {
-                platform.reminderWindow = window
-                onDispose { platform.closeReminderWindow() }
+                platform.mainWindow = window
+                onDispose { platform.detachWindow() }
             }
             DiaryApp(controller, windowAppearance = { DiaryWindowAppearance(window) })
         }
@@ -95,7 +97,7 @@ private class DesktopDiary : DiaryPlatform {
     private var reminderFuture: ScheduledFuture<*>? = null
     private var reminderTime: Instant? = null
     private var trayIcon: TrayIcon? = null
-    var reminderWindow: java.awt.Window? = null
+    var mainWindow: Frame? = null
     private var windowsNotifications: WindowsReminderNotifications? = null
 
     @Synchronized
@@ -153,7 +155,7 @@ private class DesktopDiary : DiaryPlatform {
 
     private fun showReminders(messages: List<String>) = EventQueue.invokeLater {
         val body = messages.joinToString("\n")
-        val window = reminderWindow ?: return@invokeLater
+        val window = mainWindow ?: return@invokeLater
         val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
         if (windows) {
             val shown = runCatching {
@@ -189,21 +191,41 @@ private class DesktopDiary : DiaryPlatform {
     override fun requestNotificationPermission() = Unit
     override fun requestExactAlarmPermission() = Unit
 
-    private suspend fun select(mode: Int, title: String, name: String? = null): File? = withContext(Dispatchers.Swing) {
-        FileDialog(null as Frame?, title, mode).let { dialog ->
+    private suspend fun select(mime: String, name: String? = null, multiple: Boolean = false): List<File> =
+        withContext(Dispatchers.Swing) {
+            val owner = mainWindow ?: return@withContext emptyList()
+            val title = when {
+                name != null -> "Сохранить файл"
+                multiple -> "Выберите файлы"
+                else -> "Выберите файл"
+            }
+            if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                val handle = Native.getWindowPointer(owner)
+                try {
+                    return@withContext withContext(Dispatchers.IO) {
+                        WindowsFileDialog.select(handle, title, mime, name, multiple)
+                    }
+                } catch (error: COMException) {
+                    System.err.println("Не удалось открыть диалог Windows: ${error.message}")
+                }
+            }
+            val dialog = FileDialog(owner, title, if (name == null) FileDialog.LOAD else FileDialog.SAVE)
             try {
+                dialog.isMultipleMode = multiple
                 dialog.file = name
                 dialog.isVisible = true
-                dialog.file?.let { File(dialog.directory, it) }
+                dialog.files.toList()
             } finally { dialog.dispose() }
         }
-    }
 
     override suspend fun pickFile(mime: String): LocalFile? =
-        select(FileDialog.LOAD, "Выберите файл")?.let { LocalFile(it.name, it.absolutePath) }
+        select(mime).singleOrNull()?.let { LocalFile(it.name, it.absolutePath) }
+
+    override suspend fun pickAttachments(): List<LocalFile> =
+        select("*/*", multiple = true).map { LocalFile(it.name, it.absolutePath) }
 
     override suspend fun saveFile(mime: String, name: String, from: LocalFile) {
-        val target = select(FileDialog.SAVE, "Сохранить файл", name) ?: return
+        val target = select(mime, name).singleOrNull() ?: return
         withContext(Dispatchers.IO) { File(from.path).copyTo(target, overwrite = true) }
     }
 
@@ -290,8 +312,8 @@ private class DesktopDiary : DiaryPlatform {
         Unit
     }
 
-    fun closeReminderWindow() {
-        reminderWindow = null
+    fun detachWindow() {
+        mainWindow = null
         windowsNotifications?.close()
         windowsNotifications = null
         trayIcon?.let { SystemTray.getSystemTray().remove(it) }
@@ -300,7 +322,7 @@ private class DesktopDiary : DiaryPlatform {
 
     fun close() {
         reminderExecutor.shutdownNow()
-        closeReminderWindow()
+        detachWindow()
         child?.destroy()
     }
 }

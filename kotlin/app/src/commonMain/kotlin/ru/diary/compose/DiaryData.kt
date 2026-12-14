@@ -141,6 +141,7 @@ internal interface DiaryPlatform {
     fun requestExactAlarmPermission() = Unit
     fun openBatterySettings() = Unit
     suspend fun pickFile(mime: String): LocalFile?
+    suspend fun pickAttachments(): List<LocalFile> = listOfNotNull(pickFile("*/*"))
     suspend fun saveFile(mime: String, name: String, from: LocalFile)
     suspend fun temporaryFile(name: String): LocalFile
     suspend fun readFile(file: LocalFile): ByteArray

@@ -920,6 +920,58 @@ class DiaryScreenTest {
         }
     }
 
+    @Test
+    fun specialTaskFiltersCombineSearchGroupAndSchedule() {
+        val report = Entry("report", name = "Проверить отчёт", group = "work", repeatType = "week")
+        val repeats = listOf(report, report.copy(id = "paused", disabled = true),
+            report.copy(id = "monthly", repeatType = "month"), report.copy(id = "other", group = "personal"),
+            report.copy(id = "call", name = "Позвонить"))
+        val filter = SpecialTaskFilter(group = "work", repeatType = "week", repeatState = "active")
+        assertEquals(listOf(report), filter.applyTo(repeats, "  ОТЧЁТ "))
+        assertEquals(listOf(repeats[1]), filter.copy(repeatState = "paused").applyTo(repeats, "отчёт"))
+        assertTrue(filter.applyTo(repeats, "закупить").isEmpty())
+        assertEquals(repeats, SpecialTaskFilter().applyTo(repeats, ""))
+
+        val first = report.copy(date = "31-12-2026")
+        val next = report.copy(id = "next", date = "01-01-2027", appearanceTime = "10:00")
+        val later = next.copy(id = "later", appearanceTime = "18:00")
+        val postponed = listOf(later, first, next)
+        val upcoming = SpecialTaskFilter(sort = "appearance_asc")
+        assertEquals(listOf(first, next, later), upcoming.applyTo(postponed, ""))
+        assertEquals(listOf(later, next), upcoming.copy(date = "01-01-2027", sort = "appearance_desc")
+            .applyTo(postponed, "ОТЧЁТ"))
+    }
+
+    @Test
+    fun rendersSpecialTaskSearchOnPhoneAndDesktop() {
+        for (mobile in listOf(true, false)) {
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            val controller = DiaryController(PreviewPlatform(mobile), scope)
+            val state = fixture(mobile).copy(
+                repeats = listOf(Entry("1", name = "Проверить почту", group = "work"),
+                    Entry("2", name = "Полить цветы", disabled = true)),
+                postponed = listOf(Entry("3", name = "Подготовить отчёт", group = "work",
+                    date = "18-12-2026", appearanceTime = "10:00")),
+            )
+            try {
+                val width = if (mobile) 360 else 900
+                for (section in listOf("repeat_tasks", "postponed")) {
+                    render(width, 720, "$section-$width") {
+                        DiaryTheme(state, mobile) { DiaryBackdrop(state.settings) { SpecialTasksPage(controller, state, section) } }
+                    }
+                    if (mobile) render(width, 720, "$section-filter") {
+                        DiaryTheme(state, mobile) {
+                            SpecialTaskFilterDialog(SpecialTaskFilter(group = "work"), state.groups.filter { it.type == "tasks" },
+                                repeating = section == "repeat_tasks", dismiss = {}, apply = {})
+                        }
+                    }
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
     private fun fixture(mobile: Boolean): DiaryState = DiaryState(
         version = "3.15.0",
         groups = listOf(Group("default", "Мои дела"), Group("work", "Работа"),

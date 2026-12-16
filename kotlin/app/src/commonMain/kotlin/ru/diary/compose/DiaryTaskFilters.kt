@@ -7,9 +7,92 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+
+internal data class SpecialTaskFilter(
+    val group: String = ALL_TASKS,
+    val repeatType: String = "",
+    val repeatState: String = "",
+    val date: String = "",
+    val sort: String = "disabled",
+) {
+    fun applyTo(entries: List<Entry>, search: String): List<Entry> {
+        val query = search.trim()
+        if (query.isEmpty() && this == SpecialTaskFilter()) return entries
+        val day = date.takeIf(String::isNotEmpty)?.let(::legacyDate)
+        val matched = entries.filter { entry ->
+            (group == ALL_TASKS || entry.group == group) &&
+                (repeatType.isEmpty() || entry.repeatType == repeatType) &&
+                (repeatState.isEmpty() || entry.disabled == (repeatState == "paused")) &&
+                (day == null || legacyDate(entry.date) == day) &&
+                (query.isEmpty() || entry.title.contains(query, ignoreCase = true))
+        }
+        return when (sort) {
+            "disabled" -> matched
+            "appearance_asc", "appearance_desc" -> {
+                val order = compareBy<Entry> { legacyDate(it.date) }.thenBy { it.appearanceTime }
+                matched.sortedWith(if (sort == "appearance_asc") order else order.reversed())
+            }
+            else -> matched.sortedWith(taskComparator(TaskFilter(sort, "disabled")))
+        }
+    }
+
+    companion object {
+        val saver = listSaver<SpecialTaskFilter, String>(
+            save = { listOf(it.group, it.repeatType, it.repeatState, it.date, it.sort) },
+            restore = { SpecialTaskFilter(it[0], it[1], it[2], it[3], it[4]) },
+        )
+    }
+}
+
+@Composable
+internal fun SpecialTaskFilterDialog(
+    current: SpecialTaskFilter, groups: List<Group>, repeating: Boolean,
+    dismiss: () -> Unit, apply: (SpecialTaskFilter) -> Unit,
+) {
+    var draft by rememberSaveable(stateSaver = SpecialTaskFilter.saver) { mutableStateOf(current) }
+    var selectDate by rememberSaveable { mutableStateOf(false) }
+    DiaryDialog(onDismissRequest = dismiss, title = { Text("Фильтр дел") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Choice("Группа дел", draft.group, listOf(ALL_TASKS to "Все группы") + groups.map { it.id to it.name }) {
+                draft = draft.copy(group = it)
+            }
+            if (repeating) {
+                Choice("Тип повторения", draft.repeatType, listOf("" to "Все типы", "day" to "Дни",
+                    "week" to "Неделя", "month" to "Месяц", "year" to "Год")) {
+                    draft = draft.copy(repeatType = it)
+                }
+                Choice("Состояние", draft.repeatState, listOf("" to "Все повторы",
+                    "active" to "Включённые", "paused" to "Отключённые")) {
+                    draft = draft.copy(repeatState = it)
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Дата появления", color = LocalDiaryColors.current.muted, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        DiaryAction(draft.date.ifEmpty { "Любая дата" }, Modifier.weight(1f), icon = DiarySymbol.CALENDAR_MONTH,
+                            minHeight = 48.dp, contentAlignment = Alignment.Start) { selectDate = true }
+                        if (draft.date.isNotEmpty()) SymbolButton(DiarySymbol.CLOSE, "Убрать дату", size = 48.dp) {
+                            draft = draft.copy(date = "")
+                        }
+                    }
+                }
+            }
+            val sorts = taskSortOptions.filterNot { repeating && it.first.startsWith("deadline_") }
+            Choice("Сортировка", draft.sort, if (repeating) sorts else sorts + listOf(
+                "appearance_asc" to "Сначала ближайшие", "appearance_desc" to "Сначала дальние")) {
+                draft = draft.copy(sort = it)
+            }
+        }
+    }, confirmButton = { DiaryAction("Применить", primary = true) { apply(draft) } },
+        dismissButton = { DiaryAction("Сбросить") { apply(SpecialTaskFilter()) } })
+    if (selectDate) DateSelection(draft.date, { selectDate = false }) { draft = draft.copy(date = it) }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

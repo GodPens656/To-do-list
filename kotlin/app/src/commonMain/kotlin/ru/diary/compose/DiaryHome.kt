@@ -71,6 +71,15 @@ internal val taskStatusOptions = listOf("disabled" to "Отключено",
 
 internal data class TaskFilter(val sort: String, val status: String)
 
+@Composable
+internal fun TaskFilterButton(active: Boolean, onClick: () -> Unit) {
+    val colors = LocalDiaryColors.current
+    SymbolButton(DiarySymbol.FILTER_ALT, "Фильтр дел",
+        Modifier.semantics { if (active) stateDescription = "Фильтр активен" },
+        size = homeSearchHeight, fill = if (active) colors.primary else colors.button,
+        tint = if (active) colors.onPrimary else colors.text, click = onClick)
+}
+
 internal fun DiaryState.visibleGroups(): List<Group> =
     groups.filterNot { it.id == "default" && it.name == "Без группы" && it.type == "tasks" && !it.isShared }
 
@@ -166,12 +175,7 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
                     DiaryAction(searchLabel, Modifier.weight(1f), icon = DiarySymbol.SEARCH, minHeight = homeSearchHeight,
                         contentAlignment = Alignment.Start) { showSearch = true }
                 }
-                if (!isNotes) {
-                    SymbolButton(DiarySymbol.FILTER_ALT, "Фильтр дел",
-                        Modifier.semantics { if (filterApplied) stateDescription = "Фильтр активен" },
-                        size = homeSearchHeight, fill = if (filterApplied) colors.primary else colors.button,
-                        tint = if (filterApplied) colors.onPrimary else colors.text) { controller.open("filter") }
-                }
+                if (!isNotes) TaskFilterButton(filterApplied) { controller.open("filter") }
             }
             if (uploadBelowSearch) {
                 DiaryOperationIndicator(uploading = true, uploadHeight = homeSearchHeight)

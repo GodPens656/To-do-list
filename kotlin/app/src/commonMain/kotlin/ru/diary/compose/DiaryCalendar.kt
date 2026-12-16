@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -533,16 +535,49 @@ private val weekdays = listOf("Понедельник", "Вторник", "Ср�
 internal fun SpecialTasksPage(controller: DiaryController, state: DiaryState, section: String) {
     val repeating = section == "repeat_tasks"
     val entries = if (repeating) state.repeats else state.postponed
-    Column(Modifier.fillMaxSize().padding(8.dp)) {
+    val groups = remember(state.groups) { state.groups.filter { it.type == "tasks" } }
+    val focus = LocalFocusManager.current
+    var search by rememberSaveable(section) { mutableStateOf("") }
+    var filter by rememberSaveable(section, stateSaver = SpecialTaskFilter.saver) { mutableStateOf(SpecialTaskFilter()) }
+    var showFilter by rememberSaveable(section) { mutableStateOf(false) }
+    LaunchedEffect(groups, filter.group) {
+        if (filter.group != ALL_TASKS && groups.none { it.id == filter.group }) {
+            filter = filter.copy(group = ALL_TASKS)
+        }
+    }
+    val active = filter != SpecialTaskFilter()
+    val visible = remember(entries, search, filter) { filter.applyTo(entries, search) }
+    val list = rememberLazyListState()
+    Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PageTitle(if (repeating) "Повторяющиеся дела" else "Отложенные дела", controller::back) {
             DiaryIcon("plusS", "+", "Добавить дело") { controller.editor = EditorData(section, "default") }
         }
-        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            items(entries, key = Entry::id) { entry ->
-                EntryCard(controller, entry, section, state.settings.flag("dialog_animations", true),
-                    sourceGroup = state.groups.find { it.id == entry.group }?.name)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            DiaryField(search, { search = it; list.requestScrollToItem(0) }, "Найти дело…", Modifier.weight(1f),
+                leading = DiarySymbol.SEARCH, submit = { focus.clearFocus() })
+            if (search.isNotEmpty()) SymbolButton(DiarySymbol.CLOSE, "Очистить поиск", size = 48.dp) {
+                search = ""
+                list.requestScrollToItem(0)
             }
-            if (entries.isEmpty()) item { Text("Нет дел", Modifier.padding(12.dp)) }
+            TaskFilterButton(active) {
+                focus.clearFocus()
+                showFilter = true
+            }
         }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            items(visible, key = Entry::id) { entry ->
+                EntryCard(controller, entry, section, state.settings.flag("dialog_animations", true),
+                    sourceGroup = groups.find { it.id == entry.group }?.name)
+            }
+            if (visible.isEmpty()) item {
+                Text(if (entries.isEmpty()) "Нет дел" else "Ничего не найдено", Modifier.padding(12.dp))
+            }
+        }
+    }
+    if (showFilter) SpecialTaskFilterDialog(filter, groups, repeating, dismiss = { showFilter = false }) {
+        filter = it
+        showFilter = false
+        list.requestScrollToItem(0)
     }
 }

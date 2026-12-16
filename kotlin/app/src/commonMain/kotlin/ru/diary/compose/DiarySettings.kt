@@ -332,8 +332,11 @@ private fun Notifications(controller: DiaryController, state: DiaryState) {
     }
     if (controller.platform.mobile) {
         HorizontalDivider()
-        Text("Разрешите приложению работать в фоне, чтобы уведомления приходили вовремя.")
+        val autostart = controller.platform.openBackgroundAutostart
+        Text(if (autostart != null) "Для напоминаний при закрытом приложении выберите «Без ограничений» и включите фоновый автозапуск Дневника."
+            else "Разрешите приложению работать в фоне, чтобы уведомления приходили вовремя.")
         DiaryAction("Изменить ограничение батареи", icon = DiarySymbol.BATTERY_SAVER) { controller.platform.openBatterySettings() }
+        if (autostart != null) DiaryAction("Фоновый автозапуск", onClick = autostart)
         DiaryAction("Разрешить уведомления") { controller.platform.requestNotificationPermission() }
         DiaryAction("Точные напоминания") { controller.platform.requestExactAlarmPermission() }
     }

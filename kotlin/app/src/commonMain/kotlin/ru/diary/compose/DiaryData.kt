@@ -140,6 +140,7 @@ internal interface DiaryPlatform {
     fun requestInitialNotificationPermission() = Unit
     fun requestExactAlarmPermission() = Unit
     fun openBatterySettings() = Unit
+    val openBackgroundAutostart: (() -> Unit)? get() = null
     suspend fun pickFile(mime: String): LocalFile?
     suspend fun pickAttachments(): List<LocalFile> = listOfNotNull(pickFile("*/*"))
     suspend fun saveFile(mime: String, name: String, from: LocalFile)

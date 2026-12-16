@@ -16,6 +16,8 @@ import kotlin.time.Instant
 @Serializable
 internal data class ReminderTask(val name: String, val group: String, val deadline: String, val important: Boolean, val reminder: Boolean)
 
+internal data class ReminderSchedule(val next: Instant?, val deliver: Boolean = false)
+
 @Serializable
 internal data class ReminderPlan(
     val enabled: Boolean,
@@ -28,6 +30,15 @@ internal data class ReminderPlan(
     val groups: Map<String, String>,
 ) {
     fun next(now: Instant, zone: TimeZone): Instant? = allowed(now + interval.minutes, zone)
+
+    // Both the alarm and the recovery job consume the same persisted deadline.
+    fun resumeSchedule(now: Instant, zone: TimeZone, pending: Instant?): ReminderSchedule {
+        if (pending == null) return ReminderSchedule(next(now, zone))
+        if (pending > now) return ReminderSchedule(allowed(pending, zone))
+        val earliest = allowed(now, zone)
+        if (earliest != now) return ReminderSchedule(earliest)
+        return ReminderSchedule(next(now, zone), deliver = true)
+    }
 
     fun allowed(candidate: Instant, zone: TimeZone): Instant? {
         if (!enabled) return null

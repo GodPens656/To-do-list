@@ -124,8 +124,11 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
         showSearch = false
     }
     fun addEntry() {
-        val editor = EditorData(if (isNotes) "notes" else "tasks", if (selected.id == ALL_TASKS) "default" else selected.id)
-        if (isNotes && !state.settings.flag("notes_accepted")) {
+        // A swipe can change the active group before the add button recomposes.
+        val current = controller.groupFor(state)
+        val note = current.type == "notes"
+        val editor = EditorData(if (note) "notes" else "tasks", if (current.id == ALL_TASKS) "default" else current.id)
+        if (note && !state.settings.flag("notes_accepted")) {
             controller.alert = Confirmation("Примечание о заметках",
                 "Заметки сохраняются на устройстве и синхронизируются, когда вы вошли в аккаунт.") {
                 controller.settings("notes_accepted", true)

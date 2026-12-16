@@ -120,6 +120,32 @@ class DiaryScreenTest {
     }
 
     @Test
+    fun addImmediatelyAfterSwipeUsesCurrentGroup() {
+        val state = fixture(true)
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(PreviewPlatform(true), scope)
+        controller.activeGroup = "work"
+        val scene = ImageComposeScene(390, 844, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(state, true) { DiaryBackdrop(state.settings) { HomePage(controller, state) } }
+        }
+        try {
+            for (frame in 0L..4L) scene.render(frame * 50_000_000L).close()
+            scene.mouse(PointerEventType.Press, 300f, 90f)
+            scene.mouse(PointerEventType.Move, 100f, 90f)
+            scene.mouse(PointerEventType.Release, 100f, 90f)
+            assertEquals("personal", controller.activeGroup)
+
+            // Tap the floating add button before the next frame.
+            scene.mouse(PointerEventType.Press, 346f, 732f)
+            scene.mouse(PointerEventType.Release, 346f, 732f)
+            assertEquals(EditorData("tasks", "personal"), controller.editor)
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun selectedGroupLensTravelsBetweenTabsWhenClicked() {
         val group = Group("work", "Работа и планы")
         val later = Group("later", "Позже")
@@ -201,8 +227,15 @@ class DiaryScreenTest {
             scene.mouse(PointerEventType.Move, 120f, 111f)
             scene.render(50_000_000L).close()
             assertTrue(before != topCardPixel(70_000_000L), "The card should leave its original position during the drag.")
+            for (frame in 4L..16L) scene.render(frame * 20_000_000L).close()
+            assertEquals(before, topCardPixel(340_000_000L), "The next card should slide into the gap before release.")
+            scene.mouse(PointerEventType.Move, 120f, 35f)
+            scene.mouse(PointerEventType.Move, 120f, 166f)
+            scene.render(360_000_000L).close()
+            scene.mouse(PointerEventType.Move, 120f, 100f)
+            scene.render(380_000_000L).close()
             assertTrue(requests.tryReceive().isFailure)
-            scene.mouse(PointerEventType.Release, 120f, 111f)
+            scene.mouse(PointerEventType.Release, 120f, 100f)
             val request = diaryJson.parseToJsonElement(withTimeout(5_000) { requests.receive() }).jsonObject
             assertEquals("reorder", request.value("action"))
             assertEquals(jsonObject("ids" to listOf("2", "1", "3"))["ids"], request["args"]?.jsonObject?.get("ids"))
@@ -210,6 +243,99 @@ class DiaryScreenTest {
         } finally {
             scene.close()
             controllerScope.cancel()
+        }
+    }
+
+    @Test
+    fun draggingAtEdgeScrollsPastInitialViewportAndRespectsDateBoundary() = runBlocking {
+        val group = Group("work", "Работа", splitByDates = true)
+        val tasks = List(16) {
+            Entry("$it", name = if (it == 2) "Длинное дело\nВторая строка\nТретья строка" else "Дело $it",
+                group = group.id, created = if (it < 9) "12.12.2026" else "11.12.2026")
+        }
+        val state = DiaryState(groups = listOf(group), tasks = tasks,
+            settings = jsonObject("dialog_animations" to false))
+        val requests = Channel<String>(Channel.UNLIMITED)
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(PreviewPlatform(false) { request ->
+            requests.send(request)
+            """{"data":{}}"""
+        }, scope)
+        val scene = ImageComposeScene(320, 260, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(state, false) {
+                val data = rememberHomeEntries(state, group, TaskFilter("disabled", "disabled"), "")
+                HomeEntryList(controller, group, mapOf(group.id to group), data,
+                    searched = false, active = true, padding = PaddingValues(12.dp)) {}
+            }
+        }
+        try {
+            scene.render(0).close()
+            scene.mouse(PointerEventType.Press, 120f, 32f)
+            delay(650)
+            scene.mouse(PointerEventType.Move, 120f, 241f)
+            for (frame in 1L..60L) scene.render(frame * 25_000_000L).use { image ->
+                // The card's top border must stay at the same height as rows scroll underneath.
+                val pixels = image.encodeToData()!!.use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+                assertTrue(pixels.getRGB(60, 221) ushr 24 > 100, "Lost the lifted card on frame $frame")
+            }
+            assertTrue(requests.tryReceive().isFailure)
+            scene.mouse(PointerEventType.Release, 120f, 241f)
+            val request = diaryJson.parseToJsonElement(withTimeout(5_000) { requests.receive() }).jsonObject
+            val expected = (1..8).map(Int::toString) + "0"
+            assertEquals(jsonObject("ids" to expected)["ids"], request["args"]?.jsonObject?.get("ids"))
+            assertTrue(requests.tryReceive().isFailure)
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun draggingSearchResultsOnlySavesChangedOrderWithinSortGroup() = runBlocking {
+        val group = Group("work", "Работа", splitByDates = false)
+        val tasks = listOf("Дело 1", "Скрыто", "Дело 2", "Дело 3").mapIndexed { i, title ->
+            Entry("$i", name = title, group = group.id, status = i == 3)
+        }
+        val state = DiaryState(groups = listOf(group), tasks = tasks)
+        val requests = Channel<String>(Channel.UNLIMITED)
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val pending = CompletableDeferred<String>()
+        val controller = DiaryController(PreviewPlatform(false) { request ->
+            requests.send(request)
+            pending.await()
+        }, scope)
+        val scene = ImageComposeScene(320, 300, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(state, false) {
+                val filter = TaskFilter("disabled", "incomplete_first")
+                val data = rememberHomeEntries(state, group, filter, "Дело")
+                HomeEntryList(controller, group, mapOf(group.id to group), data,
+                    searched = true, active = true, padding = PaddingValues(12.dp)) {}
+            }
+        }
+        try {
+            scene.render(0).close()
+            scene.mouse(PointerEventType.Press, 120f, 32f)
+            delay(650)
+            scene.mouse(PointerEventType.Move, 120f, 165f)
+            scene.render(20_000_000L).close()
+            scene.mouse(PointerEventType.Move, 120f, 32f)
+            scene.mouse(PointerEventType.Release, 120f, 32f)
+            for (frame in 2L..24L) scene.render(frame * 25_000_000L).close()
+            assertFalse(controller.busy)
+            assertTrue(requests.tryReceive().isFailure)
+
+            scene.mouse(PointerEventType.Press, 120f, 96f)
+            delay(650)
+            scene.mouse(PointerEventType.Move, 120f, 24f)
+            scene.render(625_000_000L).close()
+            scene.mouse(PointerEventType.Release, 120f, 24f)
+            val request = diaryJson.parseToJsonElement(withTimeout(5_000) { requests.receive() }).jsonObject
+            assertEquals(jsonObject("ids" to listOf("2", "0"))["ids"], request["args"]?.jsonObject?.get("ids"))
+            for (frame in 26L..50L) scene.render(frame * 25_000_000L).close()
+            assertTrue(requests.tryReceive().isFailure)
+        } finally {
+            scope.cancel()
+            scene.close()
         }
     }
 

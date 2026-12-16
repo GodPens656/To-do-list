@@ -21,6 +21,32 @@ class RemindersTest {
     }
 
     @Test
+    fun recoveryAfterProcessDeathDeliversOnceEvenWhenAlarmArrivesLate() {
+        val plan = diaryJson.decodeFromString<ReminderPlan>(diaryJson.encodeToString(quiet))
+        val due = Instant.parse("2026-12-05T10:00:00Z")
+        val now = Instant.parse("2026-12-05T11:05:00Z")
+        val next = Instant.parse("2026-12-05T11:20:00Z")
+        val before = Instant.parse("2026-12-05T09:59:00Z")
+        assertEquals(ReminderSchedule(due), plan.resumeSchedule(before, zone, due))
+        val recovered = plan.resumeSchedule(now, zone, due)
+        assertEquals(ReminderSchedule(next, deliver = true), recovered)
+        assertEquals(ReminderSchedule(next), plan.resumeSchedule(now, zone, recovered.next))
+        assertEquals(ReminderSchedule(next), plan.resumeSchedule(now, zone, null))
+    }
+
+    @Test
+    fun recoveryRespectsQuietHoursAndDisabledReminders() {
+        val due = Instant.parse("2026-12-05T18:55:00Z")
+        val night = Instant.parse("2026-12-05T19:05:00Z")
+        val morning = Instant.parse("2026-12-06T05:00:00Z")
+        assertEquals(ReminderSchedule(morning), quiet.resumeSchedule(night, zone, due))
+        assertEquals(ReminderSchedule(Instant.parse("2026-12-06T05:15:00Z"), deliver = true),
+            quiet.resumeSchedule(morning, zone, morning))
+        assertEquals(ReminderSchedule(null), quiet.copy(enabled = false).resumeSchedule(night, zone, due))
+        assertEquals(ReminderSchedule(null), quiet.copy(quietEnd = "22:00").resumeSchedule(night, zone, due))
+    }
+
+    @Test
     fun deadlinesUseLocalTomorrowAndGroupsAreDeduplicated() {
         val state = DiaryState(groups = listOf(Group("default", "Работа")), tasks = listOf(
             Entry("1", name = "Написать", reminder = true, priority = "Очень важно", deadline = "07-12-2026"),

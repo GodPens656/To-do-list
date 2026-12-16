@@ -2,6 +2,8 @@ package ru.diary.compose
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -14,6 +16,7 @@ import android.provider.OpenableColumns
 import android.util.AtomicFile
 import android.view.ViewTreeObserver
 import android.webkit.MimeTypeMap
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -40,7 +43,13 @@ class MainActivity : ComponentActivity() {
     private val createDocument = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         saveResult?.complete(it.data?.data)
     }
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var testAfterPermission = false
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && testAfterPermission) showTestReminder()
+        testAfterPermission = false
+    }
+
+    private fun showTestReminder() = AndroidReminders.notify(this, listOf("Не забывайте о своих делах"))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,8 +65,27 @@ class MainActivity : ComponentActivity() {
         setContent { DiaryApp(rememberDiaryController(platform)) { firstFrameReady = true } }
     }
 
+    private fun openSettings(intent: Intent): Boolean = try {
+        startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
+    private fun openXiaomiAutostart() {
+        val intent = Intent("miui.intent.action.OP_AUTO_START").setPackage("com.miui.securitycenter")
+        if (openSettings(intent)) return
+        if (openSettings(intent.setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"))) return
+        Toast.makeText(this, "Откройте Настройки → Приложения → Фоновый автозапуск.", Toast.LENGTH_LONG).show()
+    }
+
     private fun createPlatform() = object : DiaryPlatform {
         override val mobile = true
+        private val xiaomi = listOf(Build.MANUFACTURER, Build.BRAND).any {
+            it.lowercase() in setOf("xiaomi", "redmi", "poco")
+        }
         private val dataRoot = filesDir.resolve("diary")
         private val setupMarker = dataRoot.resolve(".setup")
         private val dropboxConfig = dataRoot.resolve("diary-config.json")
@@ -78,34 +106,62 @@ class MainActivity : ComponentActivity() {
 
         override suspend fun applyReminders(plan: ReminderPlan) = AndroidReminders.apply(this@MainActivity, plan)
 
-        override fun testReminder() {
-            requestNotificationPermission()
-            AndroidReminders.notify(this@MainActivity, listOf("Не забывайте о своих делах"))
-        }
+        override fun testReminder() = ensureNotifications(test = true)
 
-        override fun requestNotificationPermission() {
-            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
+        override fun requestNotificationPermission() = ensureNotifications()
 
-        override fun requestInitialNotificationPermission() {
+        override fun requestInitialNotificationPermission() = ensureNotifications(initial = true)
+
+        private fun ensureNotifications(initial: Boolean = false, test: Boolean = false) {
             val preferences = getSharedPreferences("diary-permissions", MODE_PRIVATE)
-            if (!preferences.getBoolean("notifications-requested", false)) {
-                preferences.edit().putBoolean("notifications-requested", true).apply()
-                requestNotificationPermission()
+            val requested = preferences.getBoolean("notifications-requested", false)
+            if (initial && requested) return
+            if (Build.VERSION.SDK_INT >= 33) {
+                val permission = Manifest.permission.POST_NOTIFICATIONS
+                if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED &&
+                    (!requested || shouldShowRequestPermissionRationale(permission))) {
+                    preferences.edit().putBoolean("notifications-requested", true).apply()
+                    testAfterPermission = test
+                    notificationPermission.launch(permission)
+                    return
+                }
+            }
+            if (initial) return
+            val manager = getSystemService(NotificationManager::class.java)
+            if (!manager.areNotificationsEnabled()) {
+                openSettings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            } else if (manager.getNotificationChannel(AndroidReminders.CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
+                openSettings(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName).putExtra(Settings.EXTRA_CHANNEL_ID, AndroidReminders.CHANNEL))
+            } else if (test) {
+                showTestReminder()
             }
         }
 
         override fun requestExactAlarmPermission() {
             if (Build.VERSION.SDK_INT >= 31 && !getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {
-                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+                if (!openSettings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))) {
+                    Toast.makeText(this@MainActivity, "Откройте «Будильники и напоминания» в настройках телефона.", Toast.LENGTH_LONG).show()
+                }
             }
         }
 
         override fun openBatterySettings() {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            if (xiaomi) {
+                val battery = Intent("miui.intent.action.HIDDEN_APPS_CONFIG_ACTIVITY")
+                    .setPackage("com.miui.powerkeeper")
+                    .putExtra("package_name", packageName)
+                    .putExtra("package_label", applicationInfo.loadLabel(packageManager).toString())
+                if (openSettings(battery)) return
+                if (openSettings(battery.setClassName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"))) return
+            }
+            if (openSettings(Intent("android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL", Uri.parse("package:$packageName")))) return
+            if (xiaomi && openSettings(Intent("miui.intent.action.POWER_HIDE_MODE_APP_LIST").setPackage("com.miui.powerkeeper"))) return
+            if (openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) return
+            Toast.makeText(this@MainActivity, "В настройках батареи выберите Дневник и режим «Без ограничений».", Toast.LENGTH_LONG).show()
         }
+
+        override val openBackgroundAutostart: (() -> Unit)? = if (xiaomi) ::openXiaomiAutostart else null
 
         override suspend fun pickFile(mime: String): LocalFile? {
             if (openResult != null) return null

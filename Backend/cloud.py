@@ -37,7 +37,7 @@ from .shared_groups import SharedGroupsMixin, personal_groups, personal_tasks
 from .leaderboard import LeaderboardMixin, PROFILE_ID
 from .timing import timed
 CLOUD_ROOT = "/For_to-do"
-BACKUP_INTERVAL = timedelta(days=7)
+BACKUP_INTERVAL = timedelta(days=2)
 BACKUP_CHECK_SECONDS = 60 * 60
 BACKUP_RETRY_SECONDS = 5 * 60
 BACKUP_MANIFEST = "_backup_manifest.json"
@@ -637,8 +637,8 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
         finally:
             self._notify_upload_state(False)
 
-    def create_weekly_backup(self, today=None):
-        """Копирует облачные секции авторизованного аккаунта раз в 7 дней."""
+    def create_automatic_backup(self, today=None):
+        """Создаёт копию, если с последнего полного бэкапа прошёл заданный интервал."""
         return self._create_backup(today, BACKUP_INTERVAL)
 
     def create_manual_backup(self, today=None):
@@ -739,7 +739,7 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
                 except Exception:
                     pass
 
-    def _check_weekly_backup(self):
+    def _check_automatic_backup(self):
         """Проверяет срок в фоне; после сетевой ошибки повторяет через 5 минут."""
         if not getattr(self, "_backup_checks_enabled", True):
             return
@@ -751,11 +751,11 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
         if now < self._backup_checks.get(key, 0):
             return
         try:
-            self.create_weekly_backup()
+            self.create_automatic_backup()
         except Exception as exc:
             self._backup_checks[key] = time.monotonic() + BACKUP_RETRY_SECONDS
             # Исключение провайдера может содержать путь с паролем аккаунта.
-            print(f"Не удалось создать еженедельный бэкап: {type(exc).__name__}")
+            print(f"Не удалось создать автоматический бэкап: {type(exc).__name__}")
         else:
             self._backup_checks[key] = time.monotonic() + BACKUP_CHECK_SECONDS
 
@@ -796,7 +796,7 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
                 if self._pending_login_password is not None:
                     continue
             try:
-                self._check_weekly_backup()
+                self._check_automatic_backup()
             except Exception as exc:
                 print(f"Ошибка проверки бэкапов: {type(exc).__name__}")
 

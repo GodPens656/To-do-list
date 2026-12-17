@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.datetime.LocalDate
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.jsonObject
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
@@ -336,6 +338,48 @@ class DiaryScreenTest {
         } finally {
             scope.cancel()
             scene.close()
+        }
+    }
+
+    @Test
+    fun completingFirstVisibleTaskKeepsScrollPosition() = runBlocking {
+        val group = Group("work", "Работа")
+        val tasks = List(30) { index ->
+            Entry("$index", name = "Дело $index", group = group.id, status = index < 18)
+        }
+        val state = DiaryState(groups = listOf(group), tasks = tasks)
+        val target = tasks[21]
+        val updated = state.copy(tasks = tasks.map { if (it.id == target.id) it.copy(status = true) else it })
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(PreviewPlatform(false) {
+            """{"data":${diaryJson.encodeToString(updated)}}"""
+        }, scope)
+        val list = LazyListState(firstVisibleItemIndex = 3, firstVisibleItemScrollOffset = 13)
+        val scene = ImageComposeScene(320, 260, coroutineContext = Dispatchers.Unconfined) {
+            val current = controller.state ?: state
+            DiaryTheme(current, false) {
+                val data = rememberHomeEntries(current, group, TaskFilter("disabled", "incomplete_first"), "")
+                HomeEntryList(controller, group, mapOf(group.id to group), data,
+                    searched = false, active = true, padding = PaddingValues(12.dp), list = list) {}
+            }
+        }
+        try {
+            scene.render(0).close()
+            assertEquals(target.id, list.layoutInfo.visibleItemsInfo.first().key)
+            scene.mouse(PointerEventType.Press, 44f, 27f)
+            scene.mouse(PointerEventType.Release, 44f, 27f)
+            withTimeout(5_000) {
+                while (controller.state?.tasks?.any { it.id == target.id && it.status } != true) delay(10)
+            }
+            for (frame in 1L..16L) {
+                scene.render(frame * 20_000_000L).close()
+                assertEquals(3, list.firstVisibleItemIndex)
+                assertEquals(13, list.firstVisibleItemScrollOffset)
+            }
+            assertEquals(tasks[22].id, list.layoutInfo.visibleItemsInfo.first().key)
+        } finally {
+            scene.close()
+            scope.cancel()
         }
     }
 

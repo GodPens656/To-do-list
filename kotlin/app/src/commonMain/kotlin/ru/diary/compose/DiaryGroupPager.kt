@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -156,11 +157,11 @@ internal fun rememberHomeEntries(state: DiaryState, group: Group, filter: TaskFi
 @Composable
 internal fun HomeEntryList(
     controller: DiaryController, group: Group, groupsById: Map<String, Group>, data: HomeEntries,
-    searched: Boolean, active: Boolean, padding: PaddingValues, empty: @Composable () -> Unit,
+    searched: Boolean, active: Boolean, padding: PaddingValues,
+    list: LazyListState = rememberLazyListState(), empty: @Composable () -> Unit,
 ) {
     val colors = LocalDiaryColors.current
     val motion = LocalDiaryMotion.current
-    val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current.takeIf { colors.mobile && motion }
     val section = if (group.type == "notes") "notes" else "tasks"
@@ -169,6 +170,22 @@ internal fun HomeEntryList(
     var lifted by remember(group.id, active) { mutableStateOf<EntryDrag?>(null) }
     var preview by remember(group, active, data) { mutableStateOf<EntryDrag?>(null) }
     val visible = preview?.entries ?: data.visible
+    var previousEntries by remember(group.id) { mutableStateOf(data.visible, referentialEqualityPolicy()) }
+
+    SideEffect {
+        val previous = previousEntries
+        previousEntries = data.visible
+        if (section == "tasks" && data.filtered && previous !== data.visible) {
+            val first = list.firstVisibleItemIndex
+            val anchor = previous.getOrNull(first)
+            val firstKey = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == first }?.key
+            if (anchor != null && anchor.id == firstKey && data.visible.getOrNull(first)?.id != anchor.id &&
+                data.visible.any { it.id == anchor.id && it.status != anchor.status }) {
+                // A completion can move the anchor to another section. Keep its old slot in view.
+                list.requestScrollToItem(first, list.firstVisibleItemScrollOffset)
+            }
+        }
+    }
 
     fun finish(save: Boolean) {
         val drag = lifted?.takeUnless { it.released } ?: return

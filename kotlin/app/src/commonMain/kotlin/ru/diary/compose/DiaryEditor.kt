@@ -86,7 +86,7 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
         mutableStateOf(entry?.ends?.drop(11)?.take(5)?.takeIf(String::isNotBlank)
             ?: editor.initialHour?.let { "${((it + 1) % 24).toString().padStart(2, '0')}:00" }.orEmpty())
     }
-    var infoOpen by remember(editor) { mutableStateOf(editor.initialDate.isNotBlank()) }
+    var infoOpen by remember(editor) { mutableStateOf(editor.initialDate.isNotBlank() || repeating && controller.tutorial != null) }
     var attachmentsOpen by remember(editor) { mutableStateOf(false) }
     var showDeadlinePicker by remember(editor) { mutableStateOf(false) }
     var validation by remember(editor) { mutableStateOf("") }
@@ -186,7 +186,8 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(if (note) "Введите текст заметки" else "Введите название дела", style = MaterialTheme.typography.bodyLarge)
             DiaryField(text, { text = it; validation = "" }, if (note) "Текст заметки" else "Название дела",
-                multiline = true, autofocus = desktop, shiftEnterLineBreak = desktop)
+                modifier = Modifier.fillMaxWidth().tutorialTarget(Tip.Title),
+                multiline = true, autofocus = desktop && controller.tutorial == null, shiftEnterLineBreak = desktop)
             Text("$length/1000 символов", Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodySmall,
                 color = if (length > 1000) colors.danger else colors.muted)
             if (duplicate) Text("В этой группе уже есть дело с таким названием.", color = colors.warning)
@@ -194,9 +195,9 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                 collapsed = it
             }
             if (!note || entry == null && groups.size > 1) Choice(if (note) "Группа заметок" else "Группа дел",
-                group, groups.map { it.id to it.name }) { group = it }
+                group, groups.map { it.id to it.name }, Modifier.tutorialTarget(Tip.TaskGroup)) { group = it }
             if (!note) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                FlowRow(Modifier.tutorialTarget(Tip.Dates), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (!repeating && !postponed) {
                         DiaryAction("Сегодня", minHeight = 34.dp) { mode = "deadline"; deadline = today().legacyText() }
                         DiaryAction("Завтра", minHeight = 34.dp) {
@@ -228,13 +229,14 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                 DiaryDate(deadline, { deadline = it }, "Дедлайн дела")
             }
             if (repeating) {
-                Choice("Тип повторения", repeatMode, listOf("day" to "Дни", "week" to "Неделя", "month" to "Месяц", "year" to "Год")) {
+                Choice("Тип повторения", repeatMode, listOf("day" to "Дни", "week" to "Неделя", "month" to "Месяц", "year" to "Год"),
+                    Modifier.tutorialTarget(Tip.RepeatRule)) {
                     repeatMode = it
                     repeatValue = if (it == "year") "01-01" else "1"
                 }
                 if (repeatMode == "week") {
                     val selected = repeatValue.split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    FlowRow(Modifier.tutorialTarget(Tip.RepeatWeekdays), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс").forEachIndexed { index, day ->
                             val number = index + 1
                             FilterChip(selected = number in selected, onClick = {
@@ -250,13 +252,14 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                 }, numeric = repeatMode != "year")
             }
             if (postponed) {
-                DiaryDate(planned, { planned = it }, "Дата появления")
+                DiaryDate(planned, { planned = it }, "Дата появления", Modifier.tutorialTarget(Tip.PostponedDate))
                 DiaryField(appearanceTime, {
                     appearanceTime = formatClockInput(it, appearanceTime)
                     validation = ""
-                }, "Время появления · ЧЧ:ММ (необязательно)", numeric = true)
+                }, "Время появления · ЧЧ:ММ (необязательно)", Modifier.fillMaxWidth().tutorialTarget(Tip.PostponedTime), numeric = true)
             }
-            if (!note) ControlledCategory("Дополнительная информация", DiarySymbol.INFO_OUTLINE, infoOpen, { infoOpen = it }) {
+            if (!note) ControlledCategory("Дополнительная информация", DiarySymbol.INFO_OUTLINE, infoOpen, { infoOpen = it },
+                Modifier.tutorialTarget(Tip.Details)) {
                 EditorCheckbox("Напоминать о деле", reminder) { reminder = it }
                 Text("Выберите дополнительную информацию о деле", style = MaterialTheme.typography.bodyLarge)
                 Choice("", mode, listOf("created_date" to "Дата создания дела", "deadline" to "Дедлайн дела",
@@ -271,9 +274,11 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                     Text("Конец выполнения")
                     DiaryField(endTime, { endTime = formatClockInput(it, endTime); validation = "" }, "ЧЧ:ММ", numeric = true)
                 }
-                if (mode == "deadline" && repeating) DiaryField(days, { days = it }, "Дней до дедлайна", numeric = true)
+                if (mode == "deadline" && repeating) DiaryField(days, { days = it }, "Дней до дедлайна",
+                    Modifier.fillMaxWidth().tutorialTarget(Tip.RepeatDeadline), numeric = true)
             }
-            ControlledCategory("Прикрепление файлов", DiarySymbol.ATTACH_FILE, attachmentsOpen, { attachmentsOpen = it }) {
+            ControlledCategory("Прикрепление файлов", DiarySymbol.ATTACH_FILE, attachmentsOpen, { attachmentsOpen = it },
+                Modifier.tutorialTarget(Tip.Files)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     DiaryAction(if (controller.platform.mobile) "Прикрепить файл" else "Прикрепить файлы", icon = DiarySymbol.ATTACH_FILE) {
                         controller.work { addFiles(controller.platform.pickAttachments()) }
@@ -296,7 +301,7 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                 }
             }
             if (validation.isNotEmpty()) Text(validation, color = colors.danger)
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(Modifier.tutorialTarget(Tip.Save), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 DiaryAction(if (entry != null) "Сохранить" else if (note) "Добавить заметку" else "Добавить дело",
                     primary = true, enabled = !controller.busy && length <= 1000, onClick = ::save)
                 DiaryAction("Отмена", onClick = close)
@@ -348,9 +353,9 @@ internal fun formatClockInput(input: String, previous: String): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DiaryDate(value: String, change: (String) -> Unit, label: String) {
+internal fun DiaryDate(value: String, change: (String) -> Unit, label: String, modifier: Modifier = Modifier) {
     var show by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         DiaryField(value, change, "$label · ДД-ММ-ГГГГ", Modifier.weight(1f))
         SymbolButton(DiarySymbol.CALENDAR_MONTH, "Выбрать дату", size = 40.dp, radius = 20.dp) { show = true }
     }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -371,12 +372,65 @@ class DiaryScreenTest {
             withTimeout(5_000) {
                 while (controller.state?.tasks?.any { it.id == target.id && it.status } != true) delay(10)
             }
-            for (frame in 1L..16L) {
+            for (frame in 1L..40L) {
                 scene.render(frame * 20_000_000L).close()
                 assertEquals(3, list.firstVisibleItemIndex)
                 assertEquals(13, list.firstVisibleItemScrollOffset)
+                if (frame <= 20L) assertEquals(target.id, list.layoutInfo.visibleItemsInfo.first().key)
             }
             assertEquals(tasks[22].id, list.layoutInfo.visibleItemsInfo.first().key)
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun completionAnimationsRespectUndoAndMotionSettings() {
+        val group = Group("work", "Работа")
+        val tasks = listOf("Подготовить отчёт", "Проверить почту", "Назначить встречу", "Купить билеты")
+            .mapIndexed { index, name -> Entry("$index", name = name, group = group.id, status = index == 3) }
+        var state by mutableStateOf(DiaryState(groups = listOf(group), tasks = tasks))
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(PreviewPlatform(true), scope)
+        val list = LazyListState()
+        var animating = emptyMap<String, State<Float>>()
+        val scene = ImageComposeScene(380, 330, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(state, true) {
+                val data = rememberHomeEntries(state, group, TaskFilter("disabled", "incomplete_first"), "")
+                animating = LocalTaskCompletions.current
+                HomeEntryList(controller, group, mapOf(group.id to group), data,
+                    searched = false, active = true, padding = PaddingValues(12.dp), list = list) {}
+            }
+        }
+        fun renderAt(ms: Long) = scene.render(ms * 1_000_000L).close()
+        fun complete(vararg ids: String) {
+            state = state.copy(tasks = tasks.map { it.copy(status = it.id in ids || it.status) })
+        }
+        fun order() = list.layoutInfo.visibleItemsInfo.map { it.key }
+        try {
+            renderAt(0)
+            assertTrue(animating.isEmpty())
+            complete("0")
+            for (ms in 20L..220L step 20) renderAt(ms)
+            assertTrue(animating.getValue("0").value in 0.3f..0.6f)
+            complete("0", "1")
+            for (ms in 240L..380L step 20) renderAt(ms)
+            assertEquals(setOf("0", "1"), animating.keys)
+            assertEquals(listOf("0", "1", "2", "3"), order())
+            complete("1")
+            for (ms in 400L..580L step 20) renderAt(ms)
+            assertEquals(setOf("1"), animating.keys)
+            assertEquals(listOf("0", "1", "2", "3"), order())
+            for (ms in 600L..920L step 20) renderAt(ms)
+            assertTrue(animating.isEmpty())
+            assertEquals(listOf("0", "2", "1", "3"), order())
+            state = state.copy(settings = jsonObject("dialog_animations" to false))
+            renderAt(940)
+            complete("0", "1")
+            renderAt(960)
+            assertTrue(animating.isEmpty())
+            assertEquals(listOf("2", "0", "1", "3"), order())
         } finally {
             scene.close()
             scope.cancel()
@@ -430,11 +484,12 @@ class DiaryScreenTest {
         }
         try {
             scene.render(0).close()
-            scene.mouse(PointerEventType.Press, 310f, 337f)
-            scene.mouse(PointerEventType.Release, 310f, 337f)
+            // At 390 dp the time shortcut ends the first row and «Важно» starts the second.
+            scene.mouse(PointerEventType.Press, 70f, 376f)
+            scene.mouse(PointerEventType.Release, 70f, 376f)
             scene.render(50_000_000L).close()
-            scene.mouse(PointerEventType.Press, 90f, 554f)
-            scene.mouse(PointerEventType.Release, 90f, 554f)
+            scene.mouse(PointerEventType.Press, 90f, 593f)
+            scene.mouse(PointerEventType.Release, 90f, 593f)
             val saved = diaryJson.parseToJsonElement(withTimeout(5_000) { request.await() }).jsonObject
             assertEquals("save", saved.value("action"))
             val args = saved.getValue("args").jsonObject
@@ -722,6 +777,195 @@ class DiaryScreenTest {
             cloudResponse.complete(jsonObject("data" to jsonObject("version" to "synced")).toString())
             saved.await()
             assertEquals("saved", controller.state?.version)
+        }
+    }
+
+    @Test
+    fun tutorialRepeatsUntilCompletedOrRemindersDisabled() = runBlocking {
+        for ((start, dontRemind, finish) in listOf(
+            Triple(false, false, false), Triple(true, false, false), Triple(true, false, true),
+            Triple(false, true, false), Triple(true, true, false),
+        )) {
+            var completed = false
+            var step = ""
+            val platform = PreviewPlatform(false) { request ->
+                val command = diaryJson.parseToJsonElement(request).jsonObject
+                when (command.value("action")) {
+                    "app_update" -> return@PreviewPlatform """{"data":{"version":"new"}}"""
+                    "tutorial_step" -> step = command.obj("args").value("step")
+                    "setting" -> {
+                        assertEquals("tutorial_completed", command.obj("args").value("name"))
+                        completed = command.obj("args").flag("value")
+                        step = ""
+                    }
+                }
+                jsonObject("data" to jsonObject("cloud_configured" to true, "cloud_connected" to false,
+                    "settings" to jsonObject("tutorial_completed" to completed, "tutorial_step" to step))).toString()
+            }
+            val controller = DiaryController(platform, this)
+            controller.update()
+            assertFalse(controller.offerTutorial)
+            controller.startupDialogs()
+            assertEquals("account", controller.page)
+            assertFalse(controller.offerTutorial)
+            controller.dismissOfflineDialog()
+            assertFalse(controller.offerTutorial)
+            controller.availableUpdate = null
+            assertTrue(controller.offerTutorial)
+            controller.answerTutorial(start, dontRemind)
+            assertFalse(controller.offerTutorial)
+            assertEquals(if (start) Tip.Credentials else null, controller.tutorial?.current)
+            assertEquals("account", controller.page)
+            val jobs = coroutineContext[Job]!!
+            suspend fun awaitSettings() {
+                val writes = jobs.children.toList()
+                withTimeout(5_000) { writes.forEach { it.join() } }
+            }
+            awaitSettings()
+            assertEquals(dontRemind, completed)
+            assertEquals(if (start && !dontRemind) "Credentials" else "", step)
+            if (start) {
+                val tour = checkNotNull(controller.tutorial)
+                repeat(tour.steps.lastIndex) { controller.advanceTutorial() }
+                assertTrue(tour.last)
+                if (finish) controller.advanceTutorial() else controller.back()
+                awaitSettings()
+            }
+            assertNull(controller.tutorial)
+            assertFalse(controller.offerTutorial)
+            assertEquals(finish || dontRemind, completed)
+            val reopened = DiaryController(platform, this)
+            reopened.update()
+            reopened.startupDialogs()
+            reopened.dismissOfflineDialog()
+            reopened.availableUpdate = null
+            assertEquals(if (completed) "home" else "account", reopened.page)
+            assertEquals(!completed, reopened.offerTutorial)
+            assertEquals(if (start && !completed) Tip.Replay else null, reopened.tutorialStep)
+        }
+    }
+
+    @Test
+    fun tutorialResumesExactStepAfterMovingBackOrDeferring() = runBlocking {
+        var saved = ""
+        val platform = PreviewPlatform(true) { request ->
+            val command = diaryJson.parseToJsonElement(request).jsonObject
+            when (command.value("action")) {
+                "tutorial_step" -> saved = command.obj("args").value("step")
+                "app_update" -> return@PreviewPlatform """{"data":null}"""
+            }
+            jsonObject("data" to jsonObject("settings" to jsonObject("tutorial_step" to saved))).toString()
+        }
+        val jobs = coroutineContext[Job]!!
+        suspend fun launchDiary(): DiaryController {
+            val writes = jobs.children.toList()
+            withTimeout(5_000) { writes.forEach { it.join() } }
+            val controller = DiaryController(platform, this)
+            controller.update()
+            controller.startupDialogs()
+            assertTrue(controller.offerTutorial)
+            return controller
+        }
+        val first = launchDiary()
+        first.answerTutorial(true)
+        val tour = checkNotNull(first.tutorial)
+        repeat(tour.steps.indexOf(Tip.Files) + 1) { first.advanceTutorial() }
+        tour.previous()
+        assertEquals(Tip.Files, tour.current)
+        val deferred = launchDiary()
+        assertEquals(Tip.Files, deferred.tutorialStep)
+        deferred.answerTutorial(false)
+        assertFalse(deferred.offerTutorial)
+        val resumed = launchDiary()
+        resumed.answerTutorial(true)
+        assertEquals(Tip.Files, resumed.tutorial?.current)
+        resumed.advanceTutorial()
+        resumed.back()
+        val restarted = launchDiary()
+        assertEquals(Tip.Save, restarted.tutorialStep)
+        restarted.answerTutorial(true, restart = true)
+        assertEquals(Tip.OpenAccount, launchDiary().tutorialStep)
+        assertNull(savedTutorialTip("RemovedStep", mobile = false))
+        assertEquals(Tip.Refresh, savedTutorialTip("MobileRefresh", mobile = false))
+    }
+
+    @Test
+    fun tutorialFromSettingsOffersResumeOrRestartOnlyWithProgress() = runBlocking {
+        val controller = DiaryController(PreviewPlatform(false) { """{"data":{"settings":{"tutorial_step":"Files"}}}""" }, this)
+        controller.update()
+        controller.answerTutorial(start = false)
+        controller.open("settings")
+        assertFalse(controller.offerTutorial)
+        controller.requestTutorialFromSettings()
+        assertTrue(controller.offerTutorial)
+        assertNull(controller.tutorial)
+        controller.answerTutorial(start = false)
+        assertFalse(controller.offerTutorial)
+        assertEquals("settings", controller.page)
+        assertEquals(Tip.Files, controller.tutorialStep)
+
+        controller.requestTutorialFromSettings()
+        controller.answerTutorial(start = true)
+        assertEquals(Tip.Files, controller.tutorial?.current)
+        controller.advanceTutorial()
+        controller.back()
+        controller.requestTutorialFromSettings()
+        assertTrue(controller.offerTutorial)
+        assertEquals(Tip.Save, controller.tutorialStep)
+        controller.answerTutorial(start = true, restart = true)
+        assertEquals(Tip.OpenAccount, controller.tutorial?.current)
+        assertEquals(Tip.OpenAccount, controller.tutorialStep)
+        assertFalse(controller.offerTutorial)
+    }
+
+    @Test
+    fun tutorialHighlightsEveryStepWithoutEditingTheDiary() {
+        for ((w, h) in listOf(360 to 640, 740 to 360, 1100 to 730)) {
+            val phone = w < 800
+            val state = if (h < 400) DiaryState(settings = jsonObject("action_panel_position" to "right",
+                "group_panel_position" to "bottom", "theme_effect" to "none",
+                "special_tasks_separate_dialogs" to true)) else fixture(phone)
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            val controller = DiaryController(PreviewPlatform(phone), scope)
+            controller.open("settings")
+            controller.requestTutorialFromSettings()
+            val tour = checkNotNull(controller.tutorial)
+            val scene = ImageComposeScene(w, h, coroutineContext = Dispatchers.Unconfined) {
+                DiaryTheme(state, phone) { DiaryBackdrop(state.settings) { TutorialScreen(controller, state, tour) } }
+            }
+            try {
+                var frame = 0L
+                for (tip in tour.steps) {
+                    assertEquals(tip, tour.current)
+                    repeat(10) { scene.render(frame++ * 80_000_000L).close() }
+                    val rect = checkNotNull(tour.highlight) { "Нет подсветки $tip ($w)" }
+                    assertTrue(rect.width > 20 && rect.height > 20 && rect.top >= 0 && rect.bottom <= h,
+                        "Подсветка $tip ($w) за пределами экрана: $rect")
+                    val panel = tour.panel
+                    assertFalse(panel.overlaps(rect), "Подсказка закрывает $tip ($w): $panel, $rect")
+                    System.getenv("DIARY_RENDER_DIR")?.let { output ->
+                        File(output).apply { mkdirs() }.resolve("tour-$w-$tip.png").writeBytes(
+                            scene.render(frame++ * 80_000_000L).use { it.encodeToData()!!.use { data -> data.bytes } })
+                    }
+                    scene.mouse(PointerEventType.Press, rect.center.x, rect.center.y)
+                    scene.mouse(PointerEventType.Release, rect.center.x, rect.center.y)
+                    if (tip != Tip.OpenAccount) {
+                        assertEquals(tip, tour.current)
+                        scene.mouse(PointerEventType.Press, panel.right - 49f, panel.bottom - 34f)
+                        scene.mouse(PointerEventType.Release, panel.right - 49f, panel.bottom - 34f)
+                    }
+                }
+                assertTrue(tour.last)
+                assertNull(controller.tutorial)
+                assertNull(controller.editor)
+                controller.answerTutorial(true)
+                controller.back()
+                assertNull(controller.tutorial)
+                assertEquals(listOf("home", "settings"), controller.routes.toList())
+            } finally {
+                scene.close()
+                scope.cancel()
+            }
         }
     }
 

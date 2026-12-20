@@ -185,8 +185,10 @@ internal fun DiaryTheme(state: DiaryState, mobile: Boolean, content: @Composable
         labelMedium = base.labelMedium.adjust(), labelSmall = base.labelSmall.adjust(), titleLarge = base.titleLarge.adjust(),
         titleMedium = base.titleMedium.adjust(), headlineSmall = base.headlineSmall.adjust(),
         headlineMedium = base.headlineMedium.adjust())
+    val motion = settings.flag("dialog_animations", true)
     CompositionLocalProvider(LocalDiaryColors provides colors,
-        LocalDiaryMotion provides settings.flag("dialog_animations", true),
+        LocalDiaryMotion provides motion,
+        LocalTaskCompletions provides rememberTaskCompletions(state.tasks, motion),
         LocalIconPack provides settings.value("icon_pack", "minimalistic")) {
         MaterialTheme(scheme, typography = typography) {
             CompositionLocalProvider(LocalContentColor provides colors.text, content = content)

@@ -335,6 +335,8 @@ class Backend2:
             "password_enabled": "False",
             "password_hash": "",
             "notes_accepted": "False",
+            "tutorial_completed": "False",
+            "tutorial_step": "",
             "border": "False",
             "load_screen": "True",
             "special_tasks_separate_dialogs": "False",
@@ -363,6 +365,10 @@ class Backend2:
         }
         settings = self._settings_read()
         changed = not settings
+        # Сам показ приглашения не означает, что обучение пройдено.
+        if "tutorial_offered" in settings:
+            del settings["tutorial_offered"]
+            changed = True
         if settings.get("theme_style") == "liquid_glass":
             settings["theme_style"] = "chatgpt"
             settings.setdefault("theme_effect", "liquid_glass")
@@ -408,6 +414,8 @@ class Backend2:
     def _serialize_settings(self, settings):
         keys = [
             "notes_accepted",
+            "tutorial_completed",
+            "tutorial_step",
             "border",
             "load_screen",
             "special_tasks_separate_dialogs",
@@ -560,6 +568,8 @@ class Backend2:
             'font_size': normalize_font_size(settings.get("font_size")),
             'border': self._to_bool(settings.get("border", "False")),
             'notes_accepted': self._to_bool(settings.get("notes_accepted", "False")),
+            'tutorial_completed': self._to_bool(settings.get("tutorial_completed", "False")),
+            'tutorial_step': settings.get("tutorial_step", ""),
             'load_screen': self._to_bool(settings.get("load_screen", "True")),
             'special_tasks_separate_dialogs': self._to_bool(
                 settings.get("special_tasks_separate_dialogs", "False")
@@ -702,6 +712,8 @@ class Backend2:
             status = self._normalize_task_sort(status)
         elif setting == "default_task_status_sort":
             status = self._normalize_task_status_sort(status)
+        elif setting == "tutorial_completed" and self._to_bool(str(status)):
+            settings["tutorial_step"] = ""
         settings[setting] = str(status)
         self._settings_write(settings)
 

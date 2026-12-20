@@ -161,7 +161,7 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
             (controller.busy || uploading || uploadSucceeded)
         val minimumInlineWidth = if (showSearch) 304.dp else 280.dp
         val uploadBelowSearch = showIndicator && (uploading || uploadSucceeded) && width < minimumInlineWidth
-        Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.width(width).tutorialTarget(Tip.Search), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (showIndicator && !uploadBelowSearch) {
                     DiaryOperationIndicator(uploading, uploadHeight = homeSearchHeight, uploadSucceeded = uploadSucceeded)
@@ -219,7 +219,7 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
                         if (bottomOverlay) {
                             if (floatingAdd) {
                                 SymbolButton(DiarySymbol.ADD, editorTitle,
-                                    Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 84.dp),
+                                    Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 84.dp).tutorialTarget(Tip.Add),
                                     asset = "plusS", size = 56.dp, iconSize = 26.dp, radius = 16.dp,
                                     fill = colors.primary, tint = colors.onPrimary, click = ::addEntry)
                             }
@@ -263,7 +263,7 @@ private fun GroupTabBar(groups: List<Group>, selected: Group, mobile: Boolean, s
         animateRectAsState(tabBounds[selected.id] ?: initial,
             if (motion) tween(250, easing = LinearOutSlowInEasing) else snap(), label = "Активная группа")
     }
-    Column {
+    Column(Modifier.tutorialTarget(Tip.Groups)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             SymbolButton(DiarySymbol.TUNE, "Управление вкладками", size = buttonSize, iconSize = 20.dp, fill = Color.Transparent) {
@@ -387,14 +387,24 @@ private fun ActionBar(actions: List<HomeAction>, controller: DiaryController, ve
 @Composable
 private fun ActionBarButton(action: HomeAction, labelled: Boolean, modifier: Modifier = Modifier) {
     val colors = LocalDiaryColors.current
+    val target = when (action.symbol) {
+        DiarySymbol.PERSON -> Tip.OpenAccount
+        DiarySymbol.ADD -> Tip.Add
+        DiarySymbol.TODAY -> Tip.Today
+        DiarySymbol.SETTINGS -> Tip.Settings
+        DiarySymbol.UNDO -> Tip.Undo
+        DiarySymbol.REFRESH -> Tip.Refresh
+        else -> null
+    }
+    val button = if (target != null) modifier.tutorialTarget(target) else modifier
     if (!labelled) {
-        SymbolButton(action.symbol, action.description, modifier, asset = action.asset,
+        SymbolButton(action.symbol, action.description, button, asset = action.asset,
             size = 44.dp, iconSize = 24.dp, radius = 12.dp, fill = if (action.primary) colors.primary else Color.Transparent,
             tint = if (action.primary) colors.onPrimary else colors.text, enabled = action.enabled, click = action.click)
         return
     }
     val ink = if (action.primary) colors.onPrimary else colors.text
-    Column(modifier.heightIn(min = mobileActionHeight).clip(RoundedCornerShape(14.dp))
+    Column(button.heightIn(min = mobileActionHeight).clip(RoundedCornerShape(14.dp))
         .background(if (action.primary) colors.primary else Color.Transparent)
         .alpha(if (action.enabled) 1f else .38f)
         .clickable(enabled = action.enabled, role = Role.Button, onClick = action.click)
@@ -411,7 +421,7 @@ private fun ActionBarButton(action: HomeAction, labelled: Boolean, modifier: Mod
 private fun TaskOverview(group: Group, total: Int, complete: Int, shown: Int, searched: Boolean, mobile: Boolean) {
     if (!group.showTitle && !group.showCompletionCounter && !searched) return
     val colors = LocalDiaryColors.current
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().tutorialTarget(Tip.Progress), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (group.showTitle) {
             Text(group.name, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold,
                 style = if (mobile) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
@@ -467,12 +477,13 @@ internal fun reordered(ids: List<String>, id: String, distance: Int): List<Strin
 internal fun Map<String, List<Entry>>.toSortedDateGroups(): List<List<Entry>> =
     entries.sortedWith(compareByDescending { legacyDate(it.key) }).map { it.value }
 
-internal fun taskComparator(filter: TaskFilter): Comparator<Entry> {
+internal fun taskComparator(filter: TaskFilter, completing: Set<String> = emptySet()): Comparator<Entry> {
     val priority = listOf("Неважно", "Важно", "Очень важно")
+    fun finished(entry: Entry) = entry.status && entry.id !in completing
     return Comparator { first, second ->
         val byStatus = when (filter.status) {
-            "incomplete_first" -> first.status.compareTo(second.status)
-            "complete_first" -> second.status.compareTo(first.status)
+            "incomplete_first" -> finished(first).compareTo(finished(second))
+            "complete_first" -> finished(second).compareTo(finished(first))
             else -> 0
         }
         if (byStatus != 0) byStatus else when (filter.sort) {

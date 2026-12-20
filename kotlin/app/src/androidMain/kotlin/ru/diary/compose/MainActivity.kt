@@ -44,7 +44,10 @@ class MainActivity : ComponentActivity() {
         saveResult?.complete(it.data?.data)
     }
     private var testAfterPermission = false
+    private var initialPermission: CompletableDeferred<Unit>? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        initialPermission?.complete(Unit)
+        initialPermission = null
         if (granted && testAfterPermission) showTestReminder()
         testAfterPermission = false
     }
@@ -110,7 +113,10 @@ class MainActivity : ComponentActivity() {
 
         override fun requestNotificationPermission() = ensureNotifications()
 
-        override fun requestInitialNotificationPermission() = ensureNotifications(initial = true)
+        override suspend fun requestInitialNotificationPermission() {
+            ensureNotifications(initial = true)
+            initialPermission?.await()
+        }
 
         private fun ensureNotifications(initial: Boolean = false, test: Boolean = false) {
             val preferences = getSharedPreferences("diary-permissions", MODE_PRIVATE)
@@ -122,6 +128,7 @@ class MainActivity : ComponentActivity() {
                     (!requested || shouldShowRequestPermissionRationale(permission))) {
                     preferences.edit().putBoolean("notifications-requested", true).apply()
                     testAfterPermission = test
+                    if (initial) initialPermission = CompletableDeferred()
                     notificationPermission.launch(permission)
                     return
                 }

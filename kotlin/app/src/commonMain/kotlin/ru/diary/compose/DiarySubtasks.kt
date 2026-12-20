@@ -105,7 +105,7 @@ internal fun SubtaskList(
                         }
                     }
                 }
-                DiaryAction("Подзадача", icon = DiarySymbol.ADD, minHeight = 36.dp) {
+                DiaryAction("Подзадача", Modifier.tutorialTarget(Tip.Subtasks), icon = DiarySymbol.ADD, minHeight = 36.dp) {
                     editIndex = -1
                 }
             }

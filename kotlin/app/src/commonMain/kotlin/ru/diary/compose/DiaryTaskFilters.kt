@@ -120,11 +120,13 @@ internal fun TaskFilterScreen(controller: DiaryController, state: DiaryState) {
     DiaryScreen("Фильтр дел", controller::back, controller.platform.mobile) {
         Column(Modifier.fillMaxWidth().weight(1f).diaryPanel(16).verticalScroll(rememberScrollState()).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("Основной фильтр", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            Choice("", sort, taskSortOptions) { sort = it }
-            HorizontalDivider(color = colors.softBorder)
-            Text("Дополнительный фильтр", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            Choice("", status, taskStatusOptions) { status = it }
+            TutorialGroup(Tip.Sort) {
+                Text("Основной фильтр", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Choice("", sort, taskSortOptions) { sort = it }
+                HorizontalDivider(color = colors.softBorder)
+                Text("Дополнительный фильтр", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Choice("", status, taskStatusOptions) { status = it }
+            }
             HorizontalDivider(color = colors.softBorder)
             Text("Группа: ${group.name}. " + if (group.defaultFilter == null) "Используется общий фильтр." else "Задан фильтр группы.")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -133,7 +135,7 @@ internal fun TaskFilterScreen(controller: DiaryController, state: DiaryState) {
                     enabled = hasGroup && group.defaultFilter != null && !controller.busy) { saveGroup(true) }
             }
             Text("При открытии группы применяется её фильтр по умолчанию. Если он не задан, применяется общий фильтр.")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(Modifier.tutorialTarget(Tip.DefaultSort), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 DiaryAction("Сохранить общий фильтр", icon = DiarySymbol.CHECK, enabled = !controller.busy) { saveDefault(false) }
                 DiaryAction("Сбросить общий фильтр", icon = DiarySymbol.RESTART_ALT, enabled = !controller.busy) { saveDefault(true) }
             }

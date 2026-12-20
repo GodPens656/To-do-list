@@ -138,7 +138,7 @@ internal interface DiaryPlatform {
     suspend fun applyReminders(plan: ReminderPlan)
     fun testReminder()
     fun requestNotificationPermission()
-    fun requestInitialNotificationPermission() = Unit
+    suspend fun requestInitialNotificationPermission() = Unit
     fun requestExactAlarmPermission() = Unit
     fun openBatterySettings() = Unit
     val openBackgroundAutostart: (() -> Unit)? get() = null

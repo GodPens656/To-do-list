@@ -19,6 +19,33 @@ class SettingsStorageTests(unittest.TestCase):
         back.settings = settings_path
         return back
 
+    def test_tutorial_requires_completion_on_fresh_install_or_upgrade(self):
+        for previous in ("", "theme_style: nord\n", "theme_style: nord\ntutorial_offered: True\n"):
+            with self.subTest(previous=previous), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "settings.txt"
+                if previous:
+                    path.write_text(previous, encoding="utf-8")
+                back = self.make_backend(path)
+                back.set_default_settings()
+                back.set_default_settings()
+                self.assertFalse(back.read_settings()["tutorial_completed"])
+                self.assertEqual(back.read_settings()["tutorial_step"], "")
+                self.assertIn("tutorial_completed: False\n", path.read_text(encoding="utf-8"))
+                self.assertNotIn("tutorial_offered", back._settings_read())
+                back.redact_setting("tutorial_step", "TaskGroup")
+                back = self.make_backend(path)
+                back.set_default_settings()
+                self.assertEqual(back.read_settings()["tutorial_step"], "TaskGroup")
+                self.assertFalse(back.read_settings()["tutorial_completed"])
+                back.redact_setting("tutorial_completed", True)
+                reopened = self.make_backend(path)
+                reopened.set_default_settings()
+                self.assertTrue(reopened.read_settings()["tutorial_completed"])
+                self.assertEqual(reopened.read_settings()["tutorial_step"], "")
+                self.assertIn("tutorial_completed: True\n", path.read_text(encoding="utf-8"))
+                if previous:
+                    self.assertEqual(reopened.read_settings()["theme_style"], "nord")
+
     def test_plaintext_settings_remain_editable_after_save_and_reload(self):
         with tempfile.TemporaryDirectory() as directory:
             for layout in ("settings", "android"):

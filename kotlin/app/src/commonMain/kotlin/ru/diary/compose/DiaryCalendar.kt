@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -22,8 +21,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -70,7 +67,10 @@ internal fun CalendarPage(controller: DiaryController, state: DiaryState, startM
     val filter = group.takeUnless { it == ALL_TASKS || groups.none { groupItem -> groupItem.id == it } }
     val shownGroups = groups.filter { filter == null || it.id == filter }
     var calendar by remember(first, last, filter) { mutableStateOf(JsonObject(emptyMap())) }
-    LaunchedEffect(first, last, filter, revision, state.tasks, state.repeats, state.postponed, currentDay) {
+    val completing = LocalTaskCompletions.current.keys
+    LaunchedEffect(first, last, filter, revision, state.tasks, state.repeats, state.postponed, currentDay, completing) {
+        // A refresh can remove a completed overdue task from the schedule altogether.
+        if (completing.isNotEmpty() && calendar.isNotEmpty()) return@LaunchedEffect
         try {
             calendar = controller.platform.call("calendar", "start" to first.toString(),
                 "end" to last.toString(), "group" to filter).jsonObject
@@ -108,7 +108,7 @@ internal fun CalendarPage(controller: DiaryController, state: DiaryState, startM
             val compact = mobile || maxWidth < if (month) 680.dp else 820.dp
             val docked = mobile && !month && colors.glass != "none"
             val groupPicker: @Composable () -> Unit = {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().tutorialTarget(Tip.CalendarGroup), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.weight(1f)) {
                         Choice("Группа дел", filter ?: ALL_TASKS, listOf(ALL_TASKS to "Все группы") + groups.map { it.id to it.name }) { group = it }
                     }
@@ -124,7 +124,7 @@ internal fun CalendarPage(controller: DiaryController, state: DiaryState, startM
                             goToday = { selected = "" })
                     }
                     val modes: @Composable () -> Unit = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.tutorialTarget(Tip.CalendarMode), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             ScheduleSegments("День", "Месяц", month, compact) { month = it }
                             if (month) DiaryAction("Сегодня", minHeight = if (compact) 40.dp else 34.dp) { selected = today().toString() }
                         }
@@ -141,7 +141,7 @@ internal fun CalendarPage(controller: DiaryController, state: DiaryState, startM
                         Box(Modifier.width(if (month) 240.dp else 286.dp)) { groupPicker() }
                     }
                     if (!month) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(Modifier.tutorialTarget(Tip.Agenda), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (!mobile) {
                                 DiaryAction("Назад", icon = DiarySymbol.ARROW_BACK, minHeight = 34.dp, onClick = controller::back)
                                 DiaryAction("Добавить дело", icon = DiarySymbol.ADD, primary = true, minHeight = 34.dp) { openNew() }
@@ -440,7 +440,8 @@ internal fun CalendarEntry(
         else -> "postponed"
     }
     val group = state.groups.find { it.id == event.value("group") }?.name.orEmpty()
-    val completed = event.flag("completed")
+    val completed = task?.status ?: event.flag("completed")
+    val completion = LocalTaskCompletions.current[id]
     val alpha by androidx.compose.animation.core.animateFloatAsState(if (completed) .6f else 1f,
         androidx.compose.animation.core.tween(if (state.settings.flag("dialog_animations", true)) 160 else 0))
     val start = event.periodTime("start")
@@ -487,18 +488,17 @@ internal fun CalendarEntry(
     }
     val check: @Composable () -> Unit = {
         if (task != null) {
-            Box(Modifier.size(if (compactCell) 34.dp else 40.dp).toggleable(task.status,
-                role = Role.Checkbox, onValueChange = { controller.completeTask(task, it) })
-                .semantics { contentDescription = "Выполнено: ${task.title}" }, contentAlignment = Alignment.Center) {
-                MaterialGlyph(if (task.status) DiarySymbol.CHECK_CIRCLE else DiarySymbol.RADIO_BUTTON_UNCHECKED, 22.dp,
-                    if (task.status) colors.success else colors.muted)
+            CompletionControl(task.status, LocalDiaryMotion.current, if (compactCell) 34.dp else 40.dp,
+                completion, "Выполнено: ${task.title}") {
+                controller.completeTask(task, it)
             }
         }
     }
     val menu: @Composable () -> Unit = {
         if (record != null) EntryMenu(controller, record, section, size = if (compactCell) 36.dp else 40.dp, beforeChange = openParent)
     }
-    val card = Modifier.fillMaxWidth().alpha(alpha).diaryPanel(if (compactCell) 14 else shape, taskCard = true).then(open)
+    val card = Modifier.fillMaxWidth().alpha(alpha).diaryPanel(if (compactCell) 14 else shape, taskCard = true)
+        .completionHighlight(completion, colors.success).then(open)
     if (compactCell) {
         Column(card.padding(horizontal = 8.dp, vertical = 4.dp)) {
             title()

@@ -60,6 +60,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
+private const val TUTORIAL_COMPLETED = "tutorial_completed"
+
 internal class DiaryController(
     val platform: DiaryPlatform,
     private val scope: CoroutineScope,
@@ -89,6 +91,70 @@ internal class DiaryController(
     var alert by mutableStateOf<Confirmation?>(null)
     var image by mutableStateOf<AttachmentPreview?>(null)
     var availableUpdate by mutableStateOf<JsonObject?>(null)
+    var tutorial by mutableStateOf<DiaryTutorial?>(null)
+        private set
+    var tutorialStep by mutableStateOf<Tip?>(null)
+        private set
+    private var startupChecked by mutableStateOf(false)
+    private var tutorialAnswered by mutableStateOf(false)
+    private var tutorialRequested by mutableStateOf(false)
+    val offerTutorial get() = state?.locked == false && !loadingPage && !busy &&
+        editor == null && alert == null && image == null && !showOfflineDialog &&
+        availableUpdate == null && tutorial == null && when (page) {
+            "settings" -> tutorialRequested && tutorialStep != null
+            "home", "account" -> startupChecked && !tutorialAnswered && state?.settings?.flag(TUTORIAL_COMPLETED) == false
+            else -> false
+        }
+
+    fun requestTutorialFromSettings() {
+        if (tutorialStep == null) answerTutorial(start = true)
+        else tutorialRequested = true
+    }
+
+    fun answerTutorial(start: Boolean, dontRemind: Boolean = false, restart: Boolean = false) {
+        tutorialRequested = false
+        tutorialAnswered = true
+        val resume = tutorialStep.takeUnless { restart }
+        if (dontRemind) markTutorialCompleted()
+        if (!start) return
+        val rememberProgress = !dontRemind && state?.settings?.flag(TUTORIAL_COMPLETED) == false
+        val tour = DiaryTutorial(page == "account", platform.mobile, resume) { step ->
+            if (rememberProgress) saveTutorialStep(step)
+        }
+        tutorial = tour
+        if (rememberProgress) saveTutorialStep(tour.current)
+    }
+
+    private fun saveTutorialStep(step: Tip) {
+        if (tutorialStep == step) return
+        tutorialStep = step
+        work(showBusy = false) {
+            // Skip superseded writes if several steps were passed while the bridge was busy.
+            if (tutorialStep == step) platform.call("tutorial_step", "step" to step.name)
+        }
+    }
+
+    private fun markTutorialCompleted() {
+        tutorialStep = null
+        if (state?.settings?.flag(TUTORIAL_COMPLETED) == false) settings(TUTORIAL_COMPLETED, true)
+    }
+
+    fun advanceTutorial() {
+        val tour = tutorial ?: return
+        if (!tour.last) return tour.next()
+        tutorial = null
+        markTutorialCompleted()
+    }
+
+    suspend fun startupDialogs() {
+        val current = state ?: return
+        if (current.locked || startupChecked) return
+        if (!current.settings.flag(TUTORIAL_COMPLETED) && current.cloudConfigured &&
+            current.account.isBlank() && page == "home" && editor == null) open("account")
+        if (current.settings.flag("notifications_enabled")) platform.requestInitialNotificationPermission()
+        checkUpdate()
+        startupChecked = true
+    }
     var customIcons by mutableStateOf<Map<String, String>>(emptyMap())
     var activeGroup by mutableStateOf(ALL_TASKS)
     val filters = mutableStateMapOf<String, TaskFilter>()
@@ -105,6 +171,8 @@ internal class DiaryController(
         when {
             image != null -> image = null
             alert != null -> alert = null
+            tutorialRequested -> tutorialRequested = false
+            tutorial != null -> tutorial = null
             editor != null -> editor = null
             routes.size > 1 -> routes.removeAt(routes.lastIndex)
         }
@@ -112,9 +180,9 @@ internal class DiaryController(
 
     fun notify(message: String) { scope.launch { messages.showSnackbar(message) } }
 
-    fun work(showLoading: Boolean = false, action: suspend () -> Unit) {
+    fun work(showLoading: Boolean = false, showBusy: Boolean = true, action: suspend () -> Unit) {
         scope.launch {
-            pendingWork++
+            if (showBusy) pendingWork++
             try {
                 serial.withLock {
                     loadingPage = showLoading && state?.settings?.flag("load_screen", true) == true
@@ -131,7 +199,7 @@ internal class DiaryController(
                     }
                 }
             } finally {
-                pendingWork--
+                if (showBusy) pendingWork--
             }
         }
     }
@@ -191,6 +259,9 @@ internal class DiaryController(
     private suspend fun applyState(result: DiaryState, action: String) {
         val old = state
         state = result
+        if (!result.locked && old?.locked != false && !result.settings.flag(TUTORIAL_COMPLETED)) {
+            tutorialStep = savedTutorialTip(result.settings.value("tutorial_step"), platform.mobile)
+        }
         updateUploadStatus(result.uploadPending, result.uploadSucceeded)
         if (!result.cloudOffline || !result.settings.flag(SHOW_DROPBOX_OFFLINE_WARNING, true)) {
             showOfflineDialog = false
@@ -243,15 +314,14 @@ internal class DiaryController(
         update()
     }
     fun settings(name: String, value: Any) = perform("setting", "name" to name, "value" to value)
-    fun checkUpdate(manual: Boolean = false) {
-        scope.launch {
-            runCatching { platform.call("app_update") as? JsonObject }.onSuccess {
-                availableUpdate = it
-                if (manual && it == null) notify("Установлена последняя версия.")
-            }.onFailure {
-                if (it is CancellationException) throw it
-                if (manual) notify(it.message ?: "Не удалось проверить обновления.")
-            }
+    fun checkUpdateManually() = scope.launch { checkUpdate(manual = true) }
+    private suspend fun checkUpdate(manual: Boolean = false) {
+        runCatching { platform.call("app_update") as? JsonObject }.onSuccess {
+            availableUpdate = it
+            if (manual && it == null) notify("Установлена последняя версия.")
+        }.onFailure {
+            if (it is CancellationException) throw it
+            if (manual) notify(it.message ?: "Не удалось проверить обновления.")
         }
     }
     fun recordGame(streak: Int) {
@@ -326,11 +396,8 @@ internal fun DiaryApp(
             controller.dismissAward()
         }
     }
-    LaunchedEffect(state.locked, state.version) {
-        if (state.version.isNotEmpty() && !state.locked) {
-            if (state.settings.flag("notifications_enabled")) platform.requestInitialNotificationPermission()
-            controller.checkUpdate()
-        }
+    LaunchedEffect(controller, state.locked, state.version) {
+        if (state.version.isNotEmpty() && !state.locked) controller.startupDialogs()
     }
     LaunchedEffect(state.locked, state.version) {
         if (state.version.isEmpty() || state.locked) return@LaunchedEffect
@@ -359,7 +426,7 @@ internal fun DiaryApp(
         }
     }
     DiaryBackHandler(platform, !controller.loadingPage &&
-        (controller.routes.size > 1 || controller.editor != null || controller.alert != null || controller.image != null)) {
+        (controller.tutorial != null || controller.routes.size > 1 || controller.editor != null || controller.alert != null || controller.image != null)) {
         controller.back()
     }
     if (!controller.firstFrameReady) return
@@ -377,6 +444,7 @@ internal fun DiaryApp(
                         controller.state == null -> if (controller.failure.isNotEmpty()) LoadingPage(
                             error = controller.failure, retry = controller::start, onCatch = controller::recordGame)
                         state.locked -> Unlock(controller)
+                        controller.tutorial != null -> TutorialScreen(controller, state, checkNotNull(controller.tutorial))
                         else -> {
                             val route = DiaryRoute(controller.page, controller.routes.size + if (controller.editor == null) 0 else 1, controller.editor)
                             AnimatedContent(route, modifier = Modifier.fillMaxSize(), transitionSpec = {
@@ -415,6 +483,7 @@ internal fun DiaryApp(
                     }
                 }
                 controller.image?.let { ImagePreviewDialog(controller, it) }
+                if (controller.offerTutorial) TutorialInvitation(controller)
                 controller.alert?.let { alert ->
                     DiaryDialog(onDismissRequest = { controller.alert = null }, title = { Text(alert.title) },
                         text = { Text(alert.text) },
@@ -441,6 +510,56 @@ internal fun DiaryApp(
 }
 
 @Composable
+private fun TutorialInvitation(controller: DiaryController) {
+    val step = controller.tutorialStep
+    val fromSettings = controller.page == "settings"
+    var dontRemind by remember { mutableStateOf(false) }
+    val decline = { controller.answerTutorial(start = false, dontRemind = dontRemind) }
+    DiaryDialog(
+        onDismissRequest = decline,
+        title = { Text(if (step == null) "Начать обучение?" else "Продолжить обучение?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (step == null) {
+                    Text("Покажем, как войти в аккаунт, добавить дело и настроить дневник. Обучение можно пройти позже в настройках.")
+                } else {
+                    Text("Вы остановились на шаге «${step.title}».")
+                    DiaryAction("Начать заново", icon = DiarySymbol.RESTART_ALT) {
+                        controller.answerTutorial(start = true, dontRemind = dontRemind, restart = true)
+                    }
+                }
+                if (!fromSettings) DialogCheckbox("Не напоминать", dontRemind) { dontRemind = it }
+            }
+        },
+        confirmButton = {
+            DiaryAction(if (step == null) "Да" else "Продолжить", primary = true) {
+                controller.answerTutorial(start = true, dontRemind = dontRemind)
+            }
+        },
+        dismissButton = {
+            DiaryAction(when {
+                fromSettings -> "Отмена"
+                step == null -> "Нет"
+                else -> "Позже"
+            }, onClick = decline)
+        },
+    )
+}
+
+@Composable
+private fun DialogCheckbox(label: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(checked, role = Role.Checkbox, onValueChange = change),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked, onCheckedChange = null)
+        Text(label)
+    }
+}
+
+@Composable
 private fun DropboxOfflineDialog(dismiss: (Boolean) -> Unit) {
     var hideFutureWarnings by remember { mutableStateOf(false) }
     val close = { dismiss(hideFutureWarnings) }
@@ -450,15 +569,7 @@ private fun DropboxOfflineDialog(dismiss: (Boolean) -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Изменения сохраняются локально. Проверьте подключение к интернету и обновите дела.")
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .toggleable(hideFutureWarnings, role = Role.Checkbox) { hideFutureWarnings = it },
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(hideFutureWarnings, onCheckedChange = null)
-                    Text("Больше не показывать")
-                }
+                DialogCheckbox("Больше не показывать", hideFutureWarnings) { hideFutureWarnings = it }
             }
         },
         confirmButton = { DiaryAction("OK", primary = true, onClick = close) },
@@ -624,13 +735,14 @@ internal fun DiaryField(
 }
 
 @Composable
-internal fun Choice(label: String, value: String, choices: List<Pair<String, String>>, change: (String) -> Unit) {
+internal fun Choice(label: String, value: String, choices: List<Pair<String, String>>,
+                    modifier: Modifier = Modifier, change: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     var width by remember { mutableIntStateOf(0) }
     val colors = LocalDiaryColors.current
     val density = LocalDensity.current
     val shape = RoundedCornerShape(12.dp)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         if (label.isNotEmpty()) Text(label, color = colors.muted, style = MaterialTheme.typography.bodySmall)
         Box {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).onSizeChanged { width = it.width }

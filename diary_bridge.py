@@ -440,6 +440,10 @@ class Diary:
             self.refresh()
         if self.locked:
             return self.snapshot()
+        if command == "tutorial_step":
+            # Переход между подсказками не требует загрузки всех записей дневника.
+            self.extended.redact_setting("tutorial_step", fields["step"])
+            return None
         if not self.started and command != "sync":
             self.refresh()
         back, cloud = self.back, self.cloud

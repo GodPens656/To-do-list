@@ -1,6 +1,8 @@
 package ru.diary.compose
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -20,8 +22,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -46,9 +50,49 @@ import kotlinx.datetime.toInstant
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlin.time.Clock
 
 private val weekdayAbbreviations = listOf("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС")
+
+internal val LocalTaskCompletions = compositionLocalOf<Map<String, State<Float>>> { emptyMap() }
+
+// Keep the clock outside lazy rows so scrolling a card off screen cannot strand it in place.
+@Composable
+internal fun rememberTaskCompletions(tasks: List<Entry>, motion: Boolean): Map<String, State<Float>> {
+    if (!motion) return emptyMap()
+    val unfinished = remember(tasks) { tasks.filterNot { it.status }.mapTo(mutableSetOf()) { it.id } }
+    var waiting by remember { mutableStateOf<Set<String>>(unfinished) }
+    val completing = remember(tasks, waiting) { tasks.filter { it.status && it.id in waiting }.map { it.id } }
+    val next = remember(unfinished, completing) { if (completing.isEmpty()) unfinished else unfinished + completing }
+    SideEffect { waiting = next }
+    if (completing.isEmpty()) return emptyMap()
+
+    val progress = mutableMapOf<String, State<Float>>()
+    for (id in completing) key(id) {
+        val animation = remember { Animatable(0f) }
+        progress[id] = animation.asState()
+        LaunchedEffect(Unit) {
+            animation.animateTo(1f, tween(420, easing = LinearEasing))
+            waiting = waiting - id
+        }
+    }
+    return progress
+}
+
+internal fun Modifier.completionHighlight(progress: State<Float>?, tint: Color): Modifier {
+    if (progress == null) return this
+    return drawBehind {
+        val fraction = progress.value
+        val peak = size.width * (fraction * 1.6f - .3f)
+        val halfWidth = size.width * .6f
+        drawRect(Brush.horizontalGradient(
+            listOf(tint.copy(alpha = 0f), tint.copy(alpha = .18f * sin(PI * fraction).toFloat()), tint.copy(alpha = 0f)),
+            startX = peak - halfWidth, endX = peak + halfWidth,
+        ))
+    }
+}
 
 @Composable
 internal fun EntryCard(
@@ -57,15 +101,22 @@ internal fun EntryCard(
 ) {
     val mobile = controller.platform.mobile
     val isTask = section == "tasks"
+    val completion = if (isTask && animate) LocalTaskCompletions.current[entry.id] else null
     var expanded by rememberSaveable(entry.id, entry.collapse) { mutableStateOf(!entry.collapse) }
-    Row(Modifier.fillMaxWidth()
+    val card = when (section) {
+        "repeat_tasks" -> Modifier.tutorialTarget(Tip.RepeatCard)
+        "postponed" -> Modifier.tutorialTarget(Tip.PostponedCard)
+        else -> Modifier
+    }
+    Row(card.fillMaxWidth()
         .diaryPanel(16, taskCard = isTask)
+        .completionHighlight(completion, LocalDiaryColors.current.success)
         .then(if (animate && entry.collapse) Modifier.animateContentSize(tween(190)) else Modifier)
         .padding(horizontal = if (mobile) 4.dp else 12.dp, vertical = if (mobile) 4.dp else 8.dp),
         verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(if (mobile) 4.dp else 10.dp)) {
         val controlSize = if (mobile) 48.dp else 40.dp
         if (isTask) {
-            CompletionControl(entry.status, animate, controlSize) {
+            CompletionControl(entry.status, animate, controlSize, completion) {
                 controller.completeTask(entry, it)
             }
         }
@@ -96,12 +147,26 @@ internal fun EntryCard(
 }
 
 @Composable
-internal fun CompletionControl(checked: Boolean, motion: Boolean, size: Dp, change: (Boolean) -> Unit) {
+internal fun CompletionControl(
+    checked: Boolean, motion: Boolean, size: Dp, completion: State<Float>? = null,
+    description: String = "Отметить выполнение", change: (Boolean) -> Unit,
+) {
     val colors = LocalDiaryColors.current
     val progress by animateFloatAsState(if (checked) 1f else 0f, if (motion) tween(150) else snap(), label = "Отметка дела")
     Box(Modifier.size(size).clip(CircleShape).toggleable(checked, role = Role.Checkbox, onValueChange = change)
-        .semantics { contentDescription = "Отметить выполнение" }, contentAlignment = Alignment.Center) {
-        Box(Modifier.size(21.dp).drawBehind {
+        .semantics { contentDescription = description }
+        .drawBehind {
+            if (completion != null) {
+                val t = completion.value
+                drawCircle(colors.success.copy(alpha = .6f * (1f - t)), radius = (10 + 10 * t).dp.toPx(),
+                    style = Stroke(1.5.dp.toPx()))
+            }
+        }, contentAlignment = Alignment.Center) {
+        val pulse = if (completion == null) Modifier else Modifier.graphicsLayer {
+            scaleX = 1f + .22f * sin(PI * (completion.value * 1.6f).coerceAtMost(1f)).toFloat()
+            scaleY = scaleX
+        }
+        Box(Modifier.size(21.dp).then(pulse).drawBehind {
             val stroke = 1.5.dp.toPx()
             drawCircle(colors.muted, radius = (this.size.minDimension - stroke) / 2, style = Stroke(stroke))
             drawCircle(colors.success.copy(alpha = progress), radius = this.size.minDimension / 2)

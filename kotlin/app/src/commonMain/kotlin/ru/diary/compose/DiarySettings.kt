@@ -82,18 +82,28 @@ internal fun SettingsPage(controller: DiaryController, state: DiaryState, page: 
 
 @Composable
 private fun SettingsCategories(controller: DiaryController, state: DiaryState) {
-    CategoryRow("Особые дела", DiarySymbol.AUTO_AWESOME) { controller.open("special") }
-    CategoryRow("Кастомизация", DiarySymbol.PALETTE) { controller.open("customize") }
-    CategoryExpansion("Управление делами", DiarySymbol.CHECKLIST) { ManageTasks(controller, state) }
-    CategoryExpansion("Общие настройки", DiarySymbol.TUNE) { GeneralSettings(controller, state) }
-    if (controller.platform.mobile) DiaryAction("Обновить дела", icon = DiarySymbol.REFRESH) { controller.refresh() }
-    CategoryRow("Расписания", DiarySymbol.CALENDAR_MONTH) { controller.open("schedules") }
-    CategoryRow("Безопасность", DiarySymbol.LOCK) { controller.open("security") }
-    CategoryRow("Уведомления", DiarySymbol.NOTIFICATIONS) { controller.open("notifications") }
-    CategoryRow("Примечания", DiarySymbol.STICKY_NOTE_2) { controller.open("info") }
-    CategoryRow("Достижения", DiarySymbol.EMOJI_EVENTS) { controller.open("achievements") }
-    LeaderboardLink(controller)
-    CategoryRow("Игра при загрузке", DiarySymbol.SPORTS_ESPORTS) { controller.open("game") }
+    CategoryRow("Особые дела", DiarySymbol.AUTO_AWESOME, Modifier.tutorialTarget(Tip.Special)) { controller.open("special") }
+    CategoryRow("Кастомизация", DiarySymbol.PALETTE, Modifier.tutorialTarget(Tip.Appearance)) { controller.open("customize") }
+    TutorialGroup(Tip.Management) {
+        CategoryExpansion("Управление делами", DiarySymbol.CHECKLIST) { ManageTasks(controller, state) }
+        CategoryExpansion("Общие настройки", DiarySymbol.TUNE) { GeneralSettings(controller, state) }
+    }
+    if (controller.platform.mobile) DiaryAction("Обновить дела", Modifier.tutorialTarget(Tip.MobileRefresh),
+        icon = DiarySymbol.REFRESH) { controller.refresh() }
+    CategoryRow("Расписания", DiarySymbol.CALENDAR_MONTH, Modifier.tutorialTarget(Tip.Schedules)) { controller.open("schedules") }
+    TutorialGroup(Tip.Protection) {
+        CategoryRow("Безопасность", DiarySymbol.LOCK) { controller.open("security") }
+        CategoryRow("Уведомления", DiarySymbol.NOTIFICATIONS) { controller.open("notifications") }
+    }
+    CategoryRow("Примечания", DiarySymbol.STICKY_NOTE_2, Modifier.tutorialTarget(Tip.Notes)) { controller.open("info") }
+    TutorialGroup(Tip.Awards) {
+        CategoryRow("Достижения", DiarySymbol.EMOJI_EVENTS) { controller.open("achievements") }
+        LeaderboardLink(controller)
+        CategoryRow("Игра при загрузке", DiarySymbol.SPORTS_ESPORTS) { controller.open("game") }
+    }
+    val resume = controller.tutorial == null && controller.tutorialStep != null
+    CategoryRow(if (resume) "Продолжить обучение" else "Пройти обучение", DiarySymbol.PLAY_ARROW,
+        Modifier.tutorialTarget(Tip.Replay), onClick = controller::requestTutorialFromSettings)
     DiaryAction("Назад", onClick = controller::back)
     if (state.version.isNotBlank()) Text("Версия: ${state.version}", style = MaterialTheme.typography.bodySmall)
 }
@@ -154,14 +164,17 @@ private fun SpecialTasksSettings(controller: DiaryController, state: DiaryState)
         Triple("repeat_tasks", "Повторяющиеся дела", state.repeats),
         Triple("postponed", "Отложенные дела", state.postponed),
     )) {
-        if (separate) DiaryButton(title, Modifier.fillMaxWidth()) { controller.open(section) }
+        val repeating = section == "repeat_tasks"
+        val row = Modifier.fillMaxWidth().tutorialTarget(if (repeating) Tip.RepeatStart else Tip.PostponedStart)
+        if (separate) DiaryButton(title, row) { controller.open(section) }
         else {
             var expanded by remember(section) { mutableStateOf(false) }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(row, verticalAlignment = Alignment.CenterVertically) {
                 DiaryButton(title, Modifier.weight(1f)) { expanded = !expanded }
                 DiaryIcon("plusS", "+", "Добавить дело") { controller.editor = EditorData(section, "default") }
             }
-            if (expanded) {
+            val example = if (repeating) Tip.RepeatCard else Tip.PostponedCard
+            if (expanded || controller.tutorial?.current == example) {
                 if (entries.isEmpty()) Text("Нет дел", Modifier.padding(8.dp))
                 else LazyColumn(Modifier.heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(entries, key = Entry::id) { entry ->
@@ -381,7 +394,7 @@ private fun AccountSettings(controller: DiaryController, state: DiaryState) {
     suspend fun loadAccounts() {
         accounts = controller.platform.call("accounts").jsonArray.filterIsInstance<JsonObject>()
     }
-    LaunchedEffect(state.account) { controller.work { loadAccounts() } }
+    LaunchedEffect(state.account) { if (controller.tutorial == null) controller.work { loadAccounts() } }
     val canLogin = state.cloudConfigured && login.isNotBlank() && password.isNotBlank() && !controller.busy
     fun authenticate(register: Boolean) = controller.work {
         controller.update("authenticate", "login" to login, "password" to password, "register" to register)
@@ -389,12 +402,14 @@ private fun AccountSettings(controller: DiaryController, state: DiaryState) {
         password = ""
     }
     Text("Вход/Регистрация", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-    Text("Введите логин:")
-    DiaryField(login, { login = it }, "Логин", Modifier.widthIn(max = 300.dp).fillMaxWidth())
-    Text("Введите пароль:")
-    DiaryField(password, { password = it }, "Пароль", Modifier.widthIn(max = 300.dp).fillMaxWidth(), password = true,
-        submit = { if (canLogin) authenticate(false) })
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    TutorialGroup(Tip.Credentials) {
+        Text("Введите логин:")
+        DiaryField(login, { login = it }, "Логин", Modifier.widthIn(max = 300.dp).fillMaxWidth())
+        Text("Введите пароль:")
+        DiaryField(password, { password = it }, "Пароль", Modifier.widthIn(max = 300.dp).fillMaxWidth(), password = true,
+            submit = { if (canLogin) authenticate(false) })
+    }
+    FlowRow(Modifier.tutorialTarget(Tip.Login), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         DiaryAction("Войти", primary = true, enabled = canLogin) { authenticate(false) }
         DiaryAction("Зарегистрироваться", enabled = canLogin) {
             controller.alert = Confirmation("Регистрация", "Данные аккаунта хранятся в Dropbox. Продолжить?") { authenticate(true) }
@@ -402,7 +417,7 @@ private fun AccountSettings(controller: DiaryController, state: DiaryState) {
     }
     if (!state.cloudConfigured) Text("Для подключения Dropbox используйте приватный файл конфигурации из secret.py.",
         color = LocalDiaryColors.current.muted, style = MaterialTheme.typography.bodySmall)
-    CategoryExpansion("Авторизованные аккаунты", DiarySymbol.ACCOUNT_CIRCLE) {
+    CategoryExpansion("Авторизованные аккаунты", DiarySymbol.ACCOUNT_CIRCLE, Modifier.tutorialTarget(Tip.Accounts)) {
         for (account in accounts) {
             val name = account.value("login")
             val index = account.value("id").toIntOrNull() ?: continue
@@ -422,7 +437,7 @@ private fun AccountSettings(controller: DiaryController, state: DiaryState) {
         }
     }
     LeaderboardLink(controller)
-    CategoryExpansion("Общие группы", DiarySymbol.LINK) {
+    CategoryExpansion("Общие группы", DiarySymbol.LINK, Modifier.tutorialTarget(Tip.Shared)) {
         val shared = state.groups.filter(Group::isShared)
         if (shared.isEmpty()) Text("Вы пока не подключены к общим группам.")
         for (group in shared) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -432,18 +447,22 @@ private fun AccountSettings(controller: DiaryController, state: DiaryState) {
         DiaryAction("Подключить общую группу", primary = true, enabled = state.cloudConfigured) { controller.open("group_join") }
         Text("Подключайте общие группы дел и заметок по названию и паролю.", color = LocalDiaryColors.current.muted)
     }
-    Text("Управление аккаунтом", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-    if (state.account.isBlank()) Text("Войдите для синхронизации между устройствами.")
-    else {
-        Text(state.account)
-        DiaryAction("Выйти из аккаунта", icon = DiarySymbol.LOGOUT) {
-            controller.alert = Confirmation("Выйти из аккаунта?", state.account) { controller.perform("logout") }
+    TutorialGroup(Tip.Profile) {
+        Text("Управление аккаунтом", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        if (state.account.isBlank()) Text("Войдите для синхронизации между устройствами.")
+        else {
+            Text(state.account)
+            DiaryAction("Выйти из аккаунта", icon = DiarySymbol.LOGOUT) {
+                controller.alert = Confirmation("Выйти из аккаунта?", state.account) { controller.perform("logout") }
+            }
         }
     }
     HorizontalDivider()
-    DiaryButton("Сохранить ZIP") { controller.archive(true) }
-    DiaryButton("Восстановить из ZIP") { controller.archive(false) }
-    DiaryAction("Проверить обновления", icon = DiarySymbol.REFRESH) { controller.checkUpdate(true) }
+    TutorialGroup(Tip.Archive) {
+        DiaryButton("Сохранить ZIP") { controller.archive(true) }
+        DiaryButton("Восстановить из ZIP") { controller.archive(false) }
+    }
+    DiaryAction("Проверить обновления", Modifier.tutorialTarget(Tip.Update), icon = DiarySymbol.REFRESH) { controller.checkUpdateManually() }
 }
 
 @Composable
@@ -509,7 +528,7 @@ private fun GroupsSettings(controller: DiaryController, state: DiaryState, modif
                 }
             }
         }
-        Row(Modifier.align(Alignment.CenterHorizontally).diaryPanel(32, toolbar = true).padding(5.dp),
+        Row(Modifier.align(Alignment.CenterHorizontally).tutorialTarget(Tip.GroupActions).diaryPanel(32, toolbar = true).padding(5.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             SymbolButton(DiarySymbol.UNDO, "Отменить последнее действие", size = 44.dp, radius = 22.dp,
                 fill = Color.Transparent, enabled = state.canUndo) { controller.perform("undo") }
@@ -588,7 +607,7 @@ private fun GroupForm(controller: DiaryController, join: Boolean) {
     DiaryField(name, { name = it }, "Название группы")
     if (!join) Text("${name.length}/100 символов", style = MaterialTheme.typography.bodySmall, color = LocalDiaryColors.current.muted)
     if (join) DiaryField(password, { password = it }, "Пароль группы", password = true)
-    else Choice("Тип", type, listOf("tasks" to "Дела", "notes" to "Заметки")) { type = it }
+    else Choice("Тип", type, listOf("tasks" to "Дела", "notes" to "Заметки"), Modifier.tutorialTarget(Tip.GroupType)) { type = it }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DiaryAction(if (join) "Подключить" else "Создать группу", primary = true,
             enabled = name.isNotBlank() && name.length <= 100 && (!join || password.isNotBlank())) {

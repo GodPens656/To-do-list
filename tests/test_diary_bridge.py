@@ -152,6 +152,13 @@ assert not (root / ".diary-key").exists()
         self.assertEqual("default", initial["groups"][0]["id"])
         self.assertEqual(USAGE_NOTES, initial["usage_notes"])
         self.assertFalse(initial["settings"]["notes_accepted"])
+        self.assertFalse(initial["settings"]["tutorial_completed"])
+        self.assertEqual(initial["settings"]["tutorial_step"], "")
+        self.assertIsNone(call("tutorial_step", step="Files"))
+        self.assertEqual(call("snapshot")["settings"]["tutorial_step"], "Files")
+        completed = call("setting", name="tutorial_completed", value=True)["settings"]
+        self.assertTrue(completed["tutorial_completed"])
+        self.assertEqual(completed["tutorial_step"], "")
         self.assertTrue(call("setting", name="notes_accepted", value=True)["settings"]["notes_accepted"])
         for name, value in {
             "theme_style": "nord", "font_family": "PT Sans", "animated_wallpaper": "none",

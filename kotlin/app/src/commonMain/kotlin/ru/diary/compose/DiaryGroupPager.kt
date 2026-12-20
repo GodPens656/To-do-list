@@ -131,6 +131,7 @@ internal fun HomeGroupPager(
 
 internal data class HomeEntries(
     val entries: List<Entry>, val visible: List<Entry>, val order: Comparator<Entry>, val filtered: Boolean,
+    val completing: Set<String>,
 )
 
 @Composable
@@ -140,7 +141,8 @@ internal fun rememberHomeEntries(state: DiaryState, group: Group, filter: TaskFi
         if (isNotes) state.notes[group.id].orEmpty()
         else state.tasks.filter { group.id == ALL_TASKS || it.group == group.id }
     }
-    val order = remember(filter) { taskComparator(filter) }
+    val completing = if (!isNotes && filter.status != "disabled") LocalTaskCompletions.current.keys else emptySet()
+    val order = remember(filter, completing) { taskComparator(filter, completing) }
     val filtered = filter != TaskFilter("disabled", "disabled")
     return remember(entries, search, isNotes, order, group.splitByDates) {
         val matched = if (search.isBlank()) entries else entries.filter { it.title.contains(search, ignoreCase = true) }
@@ -150,7 +152,7 @@ internal fun rememberHomeEntries(state: DiaryState, group: Group, filter: TaskFi
             group.splitByDates -> matched.groupBy { it.created }.toSortedDateGroups().flatten()
             else -> matched
         }
-        HomeEntries(entries, visible, order, filtered)
+        HomeEntries(entries, visible, order, filtered, completing)
     }
 }
 
@@ -170,17 +172,17 @@ internal fun HomeEntryList(
     var lifted by remember(group.id, active) { mutableStateOf<EntryDrag?>(null) }
     var preview by remember(group, active, data) { mutableStateOf<EntryDrag?>(null) }
     val visible = preview?.entries ?: data.visible
-    var previousEntries by remember(group.id) { mutableStateOf(data.visible, referentialEqualityPolicy()) }
+    var previousData by remember(group.id) { mutableStateOf(data, referentialEqualityPolicy()) }
 
     SideEffect {
-        val previous = previousEntries
-        previousEntries = data.visible
-        if (section == "tasks" && data.filtered && previous !== data.visible) {
+        val previous = previousData
+        previousData = data
+        if (section == "tasks" && data.filtered && previous !== data) {
             val first = list.firstVisibleItemIndex
-            val anchor = previous.getOrNull(first)
+            val anchor = previous.visible.getOrNull(first)
             val firstKey = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == first }?.key
             if (anchor != null && anchor.id == firstKey && data.visible.getOrNull(first)?.id != anchor.id &&
-                data.visible.any { it.id == anchor.id && it.status != anchor.status }) {
+                data.visible.any { it.id == anchor.id && (it.status != anchor.status || it.id in previous.completing) }) {
                 // A completion can move the anchor to another section. Keep its old slot in view.
                 list.requestScrollToItem(first, list.firstVisibleItemScrollOffset)
             }
@@ -279,7 +281,7 @@ internal fun HomeEntryList(
                     layer.record { this@drawWithContent.drawContent() }
                     layer.setRoundRectOutline(cornerRadius = 16.dp.toPx())
                 }
-                Box(capture) {
+                Box(if (active && index == 0) capture.tutorialTarget(Tip.Card) else capture) {
                     EntryCard(controller, entry, section, motion,
                         sourceGroup = memberGroup?.name?.takeIf { group.id == ALL_TASKS && memberGroup.id != "default" },
                         showCreatedDate = if (group.id == ALL_TASKS) memberGroup?.showCreatedDate ?: true else group.showCreatedDate)

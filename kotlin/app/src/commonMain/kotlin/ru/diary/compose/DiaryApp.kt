@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -76,6 +77,9 @@ internal class DiaryController(
     val busy get() = pendingWork > 0
     var uploadPending by mutableStateOf(false)
         private set
+    var showUploadSuccess by mutableStateOf(false)
+        private set
+    private var uploadSuccessTimer: Job? = null
     var showOfflineDialog by mutableStateOf(false)
         private set
     var failure by mutableStateOf("")
@@ -148,14 +152,32 @@ internal class DiaryController(
     suspend fun refreshUploadStatus() {
         if (busy || !serial.tryLock()) return
         try {
-            uploadPending = platform.call("upload_status").jsonPrimitive.boolean
+            when (val status = platform.call("upload_status", "include_result" to true)) {
+                is JsonObject -> updateUploadStatus(status.flag("upload_pending"), status.flag("upload_succeeded"))
+                else -> updateUploadStatus(status.jsonPrimitive.boolean)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            uploadPending = false
+            updateUploadStatus(false)
             println("Не удалось узнать состояние выгрузки: ${error::class.simpleName}")
         } finally {
             serial.unlock()
+        }
+    }
+
+    private fun updateUploadStatus(pending: Boolean, succeeded: Boolean = false) {
+        val completed = uploadPending && !pending && succeeded
+        uploadPending = pending
+        if (pending) {
+            uploadSuccessTimer?.cancel()
+            showUploadSuccess = false
+        } else if (completed) {
+            showUploadSuccess = true
+            uploadSuccessTimer = scope.launch {
+                delay(1_200)
+                showUploadSuccess = false
+            }
         }
     }
 
@@ -169,7 +191,7 @@ internal class DiaryController(
     private suspend fun applyState(result: DiaryState, action: String) {
         val old = state
         state = result
-        uploadPending = result.uploadPending
+        updateUploadStatus(result.uploadPending, result.uploadSucceeded)
         if (!result.cloudOffline || !result.settings.flag(SHOW_DROPBOX_OFFLINE_WARNING, true)) {
             showOfflineDialog = false
         } else if (result.uploadBlocked || old?.cloudOffline != true || action == "sync") {
@@ -381,10 +403,11 @@ internal fun DiaryApp(
                             }
                         }
                     }
-                    if ((controller.busy || controller.uploadPending) && !controller.loadingPage && controller.state != null &&
+                    if ((controller.busy || controller.uploadPending || controller.showUploadSuccess) &&
+                        !controller.loadingPage && controller.state != null &&
                         (controller.page != "home" || controller.editor != null)) {
                         DiaryOperationIndicator(controller.uploadPending, Modifier.align(Alignment.TopEnd).padding(10.dp),
-                            color = MaterialTheme.colorScheme.primary)
+                            color = MaterialTheme.colorScheme.primary, uploadSucceeded = controller.showUploadSuccess)
                     }
                     SnackbarHost(controller.messages, Modifier.align(Alignment.BottomCenter).padding(12.dp))
                     controller.award?.let { award ->

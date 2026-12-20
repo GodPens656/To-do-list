@@ -138,7 +138,10 @@ private fun ManageTasks(controller: DiaryController, state: DiaryState) {
         }
     }
     DiaryAction("Создать резервную копию", icon = DiarySymbol.BACKUP, enabled = state.account.isNotBlank()) {
-        controller.perform("backup")
+        controller.work {
+            controller.update("backup")
+            controller.notify("Бэкап отправлен")
+        }
     }
     DiaryAction("Восстановить из ZIP") { controller.archive(false) }
     DiaryAction("Сохранить ZIP") { controller.archive(true) }

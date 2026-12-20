@@ -1,5 +1,11 @@
 package ru.diary.compose
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -12,8 +18,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+
+private const val MAX_SUBTASK_TEXT_LENGTH = 300
 
 internal fun DiaryController.completeTask(entry: Entry, completed: Boolean) {
     fun save() = perform("toggle", "id" to entry.id, "completed" to completed)
@@ -30,7 +47,8 @@ internal fun SubtaskList(
 ) {
     val colors = LocalDiaryColors.current
     val scope = rememberCoroutineScope()
-    var expanded by rememberSaveable { mutableStateOf(true) }
+    val motion = LocalDiaryMotion.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var editIndex by remember { mutableStateOf<Int?>(null) }
     var menuIndex by remember { mutableStateOf<Int?>(null) }
     val count = items.count { it.completed }
@@ -51,45 +69,54 @@ internal fun SubtaskList(
                 Box(Modifier.fillMaxWidth(count.toFloat() / items.size).fillMaxHeight().background(colors.primary, CircleShape))
             }
         }
-        if (expanded) items.forEachIndexed { index, item ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (!repeating) CompletionControl(item.completed, LocalDiaryMotion.current, size) { checked ->
-                    update { this[index] = item.copy(completed = checked) }
-                }
-                LinkedText(item.name, Modifier.weight(1f), strike = item.completed)
-                Box {
-                    SymbolButton(DiarySymbol.MORE_VERT, "Действия с подзадачей", size = size,
-                        fill = Color.Transparent, tint = colors.muted) { menuIndex = index }
-                    DropdownMenu(expanded = menuIndex == index, onDismissRequest = { menuIndex = null },
-                        shape = DiaryMenuShape, containerColor = colors.surface) {
-                        MenuAction("Редактировать", DiarySymbol.EDIT) { menuIndex = null; editIndex = index }
-                        MenuAction("Скопировать", DiarySymbol.CONTENT_COPY) {
-                            menuIndex = null
-                            scope.launch { controller.platform.copyText(item.name) }
+        AnimatedVisibility(expanded || items.isEmpty(),
+            enter = if (motion) expandVertically(tween(190), expandFrom = Alignment.Top) else EnterTransition.None,
+            exit = if (motion) shrinkVertically(tween(140), shrinkTowards = Alignment.Top) else ExitTransition.None,
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                items.forEachIndexed { index, item ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (!repeating) CompletionControl(item.completed, motion, size) { checked ->
+                            update { this[index] = item.copy(completed = checked) }
                         }
-                        if (index > 0) MenuAction("Переместить выше", DiarySymbol.KEYBOARD_ARROW_UP) {
-                            update { add(index - 1, removeAt(index)) }
-                        }
-                        if (index < items.lastIndex) MenuAction("Переместить ниже", DiarySymbol.EXPAND_MORE) {
-                            update { add(index + 1, removeAt(index)) }
-                        }
-                        MenuAction("Удалить", DiarySymbol.DELETE) {
-                            menuIndex = null
-                            if (editing) update { removeAt(index) }
-                            else controller.alert = Confirmation("Удалить подзадачу?", item.name) { update { removeAt(index) } }
+                        LinkedText(item.name, Modifier.weight(1f), strike = item.completed)
+                        Box {
+                            SymbolButton(DiarySymbol.MORE_VERT, "Действия с подзадачей", size = size,
+                                fill = Color.Transparent, tint = colors.muted) { menuIndex = index }
+                            DropdownMenu(expanded = menuIndex == index, onDismissRequest = { menuIndex = null },
+                                shape = DiaryMenuShape, containerColor = colors.surface) {
+                                MenuAction("Редактировать", DiarySymbol.EDIT) { menuIndex = null; editIndex = index }
+                                MenuAction("Скопировать", DiarySymbol.CONTENT_COPY) {
+                                    menuIndex = null
+                                    scope.launch { controller.platform.copyText(item.name) }
+                                }
+                                if (index > 0) MenuAction("Переместить выше", DiarySymbol.KEYBOARD_ARROW_UP) {
+                                    update { add(index - 1, removeAt(index)) }
+                                }
+                                if (index < items.lastIndex) MenuAction("Переместить ниже", DiarySymbol.EXPAND_MORE) {
+                                    update { add(index + 1, removeAt(index)) }
+                                }
+                                MenuAction("Удалить", DiarySymbol.DELETE) {
+                                    menuIndex = null
+                                    if (editing) update { removeAt(index) }
+                                    else controller.alert = Confirmation("Удалить подзадачу?", item.name) { update { removeAt(index) } }
+                                }
+                            }
                         }
                     }
                 }
+                DiaryAction("Подзадача", icon = DiarySymbol.ADD, minHeight = 36.dp) {
+                    editIndex = -1
+                }
             }
-        }
-        if (expanded || items.isEmpty()) DiaryAction("Подзадача", icon = DiarySymbol.ADD, minHeight = 36.dp) {
-            editIndex = -1
         }
     }
     editIndex?.let { index ->
         val original = items.getOrNull(index)
         var name by remember(index) { mutableStateOf(original?.name.orEmpty()) }
-        val valid = name.isNotBlank() && name.length <= 1000
+        val length = remember(name) { name.count { it !in '\uDC00'..'\uDFFF' } }
+        val valid = name.isNotBlank() && length <= MAX_SUBTASK_TEXT_LENGTH
+        val desktop = !controller.platform.mobile
         fun save() {
             if (!valid) return
             update {
@@ -102,9 +129,20 @@ internal fun SubtaskList(
         DiaryDialog(onDismissRequest = { editIndex = null },
             title = { Text(if (original == null) "Новая подзадача" else "Изменить подзадачу") },
             text = {
-                Column {
-                    DiaryField(name, { name = it }, "Название подзадачи", submit = ::save, autofocus = true)
-                    if (name.length > 1000) Text("Максимум 1000 символов", color = colors.danger)
+                val shortcuts = if (desktop) Modifier.onPreviewKeyEvent { event ->
+                    if ((event.key != Key.Enter && event.key != Key.NumPadEnter) ||
+                        event.isShiftPressed || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
+                    ) return@onPreviewKeyEvent false
+
+                    if (event.type == KeyEventType.KeyDown) save()
+                    true
+                } else Modifier
+                Column(shortcuts, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DiaryField(name, { name = it }, "Название подзадачи", multiline = true, autofocus = true,
+                        shiftEnterLineBreak = desktop)
+                    Text("$length/$MAX_SUBTASK_TEXT_LENGTH символов",
+                        color = if (length > MAX_SUBTASK_TEXT_LENGTH) colors.danger else colors.muted,
+                        style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = { DiaryAction("Сохранить", primary = true, enabled = valid, onClick = ::save) },

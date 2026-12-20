@@ -377,6 +377,8 @@ class BackupTests:
             events.append(('upload', self.cloud.upload_pending))
             if len(events) == 1:
                 self.cloud.request_upload(account)
+                return True
+            return False
 
         self.cloud.upload = Mock(side_effect=upload)
         self.cloud._check_automatic_backup = Mock(side_effect=lambda: events.append(('backup', self.cloud.upload_pending)))
@@ -384,6 +386,7 @@ class BackupTests:
             with self.assertRaises(SystemExit):
                 self.cloud._upload_worker()
         self.assertEqual(events, [('upload', True), ('upload', True), ('backup', False)])
+        self.assertEqual(self.cloud.upload_status(), (False, False))
 
     def test_login_wakes_worker(self):
         with patch.object(self.cloud._upload_cv, 'notify') as notify:

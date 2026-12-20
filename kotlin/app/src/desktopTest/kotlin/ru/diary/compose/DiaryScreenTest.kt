@@ -792,7 +792,7 @@ class DiaryScreenTest {
                         uploading = true
                         jsonObject("upload_pending" to true)
                     }
-                    "upload_status" -> uploading
+                    "upload_status" -> jsonObject("upload_pending" to uploading, "upload_succeeded" to !uploading)
                     else -> error("Unexpected bridge call")
                 }
                 jsonObject("data" to data).toString()
@@ -813,6 +813,7 @@ class DiaryScreenTest {
             uploading = false
             controller.refreshUploadStatus()
             assertFalse(controller.uploadPending)
+            assertTrue(controller.showUploadSuccess)
         }
     }
 

@@ -156,13 +156,15 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
 
     val searchRow: @Composable (Dp) -> Unit = { width ->
         val uploading = controller.uploadPending
-        val showIndicator = controller.page == "home" && controller.editor == null && (controller.busy || uploading)
+        val uploadSucceeded = controller.showUploadSuccess
+        val showIndicator = controller.page == "home" && controller.editor == null &&
+            (controller.busy || uploading || uploadSucceeded)
         val minimumInlineWidth = if (showSearch) 304.dp else 280.dp
-        val uploadBelowSearch = showIndicator && uploading && width < minimumInlineWidth
+        val uploadBelowSearch = showIndicator && (uploading || uploadSucceeded) && width < minimumInlineWidth
         Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (showIndicator && !uploadBelowSearch) {
-                    DiaryOperationIndicator(uploading, uploadHeight = homeSearchHeight)
+                    DiaryOperationIndicator(uploading, uploadHeight = homeSearchHeight, uploadSucceeded = uploadSucceeded)
                 }
                 if (showSearch) {
                     DiaryField(search, { search = it }, "$searchLabel…", Modifier.weight(1f),
@@ -178,7 +180,7 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
                 if (!isNotes) TaskFilterButton(filterApplied) { controller.open("filter") }
             }
             if (uploadBelowSearch) {
-                DiaryOperationIndicator(uploading = true, uploadHeight = homeSearchHeight)
+                DiaryOperationIndicator(uploading, uploadHeight = homeSearchHeight, uploadSucceeded = uploadSucceeded)
             }
         }
     }

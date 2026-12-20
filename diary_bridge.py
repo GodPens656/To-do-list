@@ -177,6 +177,7 @@ class Diary:
         for group in groups:
             group["default_filter"] = self.back.get_group_default_filter(group["id"])
         account = self.cloud.read_user_data_text().split("~~")
+        upload_pending, upload_succeeded = self.cloud.upload_status()
         state = {
             "version": APP_VERSION,
             "usage_notes": USAGE_NOTES,
@@ -194,7 +195,8 @@ class Diary:
             "account_encryption": self.cloud.account_encryption_enabled(account[0]) if len(account) > 1 else None,
             "cloud_configured": self.cloud_configured,
             "cloud_connected": self.cloud_configured and self.cloud.connect,
-            "upload_pending": self.cloud.upload_pending,
+            "upload_pending": upload_pending,
+            "upload_succeeded": upload_succeeded,
             "upload_blocked": self.upload_blocked,
             "can_undo": self.back.can_undo(),
         }
@@ -430,7 +432,8 @@ class Diary:
         if command == "startup_preferences":
             return self.startup_preferences()
         if command == "upload_status":
-            return self.cloud.upload_pending
+            pending, succeeded = self.cloud.upload_status()
+            return {"upload_pending": pending, "upload_succeeded": succeeded} if fields.get("include_result") else pending
         if command == "unlock":
             _require(self.extended.verify_app_password(fields["password"]), "Неверный пароль.")
             self.locked = False

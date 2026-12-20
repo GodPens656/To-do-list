@@ -179,14 +179,14 @@ class RefreshProtectionTests:
     def test_failed_upload_then_refresh_keeps_local_tasks(self):
         expected = self.edit()
         self.cloud.disk.upload.side_effect = TimeoutError('upload failed')
-        self.cloud.upload('account', max_retries=1)
+        self.assertFalse(self.cloud.upload('account', max_retries=1))
         self.assertFalse(self.cloud.download('account', preserve_local=True))
         self.assertEqual(self.read()['tasks'], expected)
         self.assertTrue(self.cloud._section_needs_upload('account', 'tasks'))
 
     def test_successful_upload_allows_refresh_again(self):
         expected = self.edit()
-        self.cloud.upload('account')
+        self.assertTrue(self.cloud.upload('account'))
         self.assertEqual(self.remote['tasks'], expected)
         self.assertTrue(self.cloud.download('account', preserve_local=True))
         self.assertEqual(self.read()['tasks'], expected)

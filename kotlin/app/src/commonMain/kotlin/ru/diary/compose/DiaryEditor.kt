@@ -195,10 +195,14 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
             }
             if (!note || entry == null && groups.size > 1) Choice(if (note) "Группа заметок" else "Группа дел",
                 group, groups.map { it.id to it.name }) { group = it }
-            if (!note && entry == null) {
+            if (!note) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (!repeating && !postponed) {
                         DiaryAction("Сегодня", minHeight = 34.dp) { mode = "deadline"; deadline = today().legacyText() }
+                        DiaryAction("Завтра", minHeight = 34.dp) {
+                            mode = "deadline"
+                            deadline = today().plus(1, DateTimeUnit.DAY).legacyText()
+                        }
                         DiaryAction("Дата", minHeight = 34.dp) { showDeadlinePicker = true }
                         DiaryAction("Время", minHeight = 34.dp) {
                             if (startDate.isBlank()) startDate = deadline.ifBlank { editor.initialDate.ifBlank { today().legacyText() } }

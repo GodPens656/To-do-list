@@ -87,6 +87,7 @@ internal data class DiaryState(
     @SerialName("cloud_configured") val cloudConfigured: Boolean = false,
     @SerialName("cloud_connected") val cloudConnected: Boolean? = null,
     @SerialName("upload_pending") val uploadPending: Boolean = false,
+    @SerialName("upload_succeeded") val uploadSucceeded: Boolean = false,
     @SerialName("upload_blocked") val uploadBlocked: Boolean = false,
     @SerialName("can_undo") val canUndo: Boolean = false,
     @SerialName("icon_revision") val iconRevision: Int = 0,

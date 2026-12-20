@@ -94,6 +94,7 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
         self._pending_login_password = None
         self._upload_cv = threading.Condition()
         self._upload_in_progress = False
+        self._upload_succeeded = False
         self._upload_state_callback = None
         self._last_synced_versions = {}
         self._last_synced_versions_lock = threading.Lock()
@@ -193,8 +194,12 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
 
     @property
     def upload_pending(self):
+        return self.upload_status()[0]
+
+    def upload_status(self):
         with self._upload_cv:
-            return self._pending_login_password is not None or self._upload_in_progress
+            pending = self._pending_login_password is not None or self._upload_in_progress
+            return pending, not pending and self._upload_succeeded
 
     def _notify_upload_state(self, is_uploading):
         callback = self._upload_state_callback
@@ -563,14 +568,15 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
                 try:
                     self.disk.upload(io.BytesIO(payload), cloud_file, overwrite=True)
                     self._mark_synced(login_password, key, version)
-                    return
+                    return True
                 except Exception as exc:
                     if _is_retryable_error(exc) and attempt < max_retries - 1:
                         time.sleep(delay)
                         delay *= 2
                         continue
                     print(f"Ошибка загрузки {filename} в облако: {type(exc).__name__}")
-                    return
+                    return False
+            return False
 
         local_path = self.data_dir / filename
         snapshot_path = local_path.with_name(filename + ".upload_tmp")
@@ -580,7 +586,7 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
                 try:
                     with Cloud._file_lock:
                         if not local_path.exists():
-                            return
+                            return True
                         payload = local_path.read_bytes()
                         version = self._fingerprint(payload)
                         plain = decrypt_bytes(payload)
@@ -596,19 +602,20 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
                         snapshot_path.write_bytes(cloud_payload)
                     self.disk.upload(str(snapshot_path), cloud_file, overwrite=True)
                     self._mark_synced(login_password, key, version)
-                    return
+                    return True
                 except Exception as e:
                     if _is_retryable_error(e) and attempt < max_retries - 1:
                         time.sleep(delay)
                         delay *= 2
                         continue
                     print(f"Ошибка загрузки {filename} в облако: {type(e).__name__}")
-                    return
+                    return False
                 finally:
                     try:
                         snapshot_path.unlink(missing_ok=True)
                     except Exception:
                         pass
+        return False
 
     def upload(self, login_password, max_retries=5, force=False):
         """Выгружает в облако только те файлы секций, которые реально
@@ -620,20 +627,20 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
             return self._upload(login_password, max_retries, force)
 
     def _upload(self, login_password, max_retries=5, force=False):
-        self.sync_shared_groups()
+        _, shared_succeeded = self._sync_shared_groups()
         self.account_encryption_enabled(login_password, refresh=True)
         self._set_local_account_encryption(login_password, self.account_encryption_enabled(login_password))
         pending = list(SECTION_FILENAMES) if force else [
             key for key in SECTION_FILENAMES if self._section_needs_upload(login_password, key)
         ]
         if not pending:
-            return
+            return shared_succeeded
         self._notify_upload_state(True)
         try:
             with ThreadPoolExecutor(max_workers=len(pending)) as executor:
                 futures = [executor.submit(self._upload_section, login_password, key, max_retries) for key in pending]
-                for future in futures:
-                    future.result()
+                results = [future.result() for future in futures]
+                return shared_succeeded and all(results)
         finally:
             self._notify_upload_state(False)
 
@@ -779,18 +786,22 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
                     login_password = self._pending_login_password
                     self._pending_login_password = None
                     self._upload_in_progress = login_password is not None
+            succeeded = False
             try:
                 if login_password:
-                    self.upload(login_password)
+                    uploaded = self.upload(login_password)
                 elif login_password is not None:
-                    self.sync_shared_groups()
+                    _, uploaded = self._sync_shared_groups()
                 if login_password is not None:
                     self.leaderboard("sync", expected_account=login_password)
+                    succeeded = uploaded
             except Exception as exc:
                 print(f"Ошибка фоновой выгрузки: {type(exc).__name__}")
             finally:
                 with self._upload_cv:
                     self._upload_in_progress = False
+                    if login_password is not None:
+                        self._upload_succeeded = succeeded
             # Очередь изменений имеет приоритет над резервным копированием.
             with self._upload_cv:
                 if self._pending_login_password is not None:

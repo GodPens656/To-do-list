@@ -220,7 +220,12 @@ class SharedGroupsMixin:
 
     def sync_shared_groups(self):
         """Sync each membership independently; failed transfers keep local edits."""
+        changed, _ = self._sync_shared_groups()
+        return changed
+
+    def _sync_shared_groups(self):
         changed = False
+        succeeded = True
         with self._sync_lock:
             with self.file_lock():
                 groups = self._shared_load()["groups"]
@@ -230,9 +235,10 @@ class SharedGroupsMixin:
                 try:
                     changed = self._sync_shared_group(group) or changed
                 except Exception as exc:
+                    succeeded = False
                     # Provider errors may contain a folder name with a password.
                     print(f"Не удалось синхронизировать общую группу: {type(exc).__name__}")
-        return changed
+        return changed, succeeded
 
     def _sync_shared_group(self, group):
         folder = shared_identity(group)

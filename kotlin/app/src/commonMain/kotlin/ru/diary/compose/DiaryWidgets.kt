@@ -3,6 +3,7 @@ package ru.diary.compose
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -24,8 +25,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -145,13 +148,43 @@ internal fun DiaryOperationIndicator(
     modifier: Modifier = Modifier,
     color: Color = LocalDiaryColors.current.primary,
     uploadHeight: Dp? = null,
+    uploadSucceeded: Boolean = false,
 ) {
     val labelled = modifier.semantics {
-        contentDescription = if (uploading) "Синхронизация с Dropbox" else "Загрузка"
+        contentDescription = when {
+            uploading -> "Синхронизация с Dropbox"
+            uploadSucceeded -> "Синхронизация с Dropbox завершена"
+            else -> "Загрузка"
+        }
     }
-    if (uploading) CloudUploadIndicator(labelled, color, uploadHeight)
-    else LoadingRing(labelled, color = color)
+    when {
+        uploading -> CloudUploadIndicator(labelled, color, uploadHeight)
+        uploadSucceeded -> UploadSuccessIndicator(labelled, uploadHeight)
+        else -> LoadingRing(labelled, color = color)
+    }
 }
+
+@Composable
+private fun UploadSuccessIndicator(modifier: Modifier, height: Dp?) {
+    val motion = LocalDiaryMotion.current
+    val progress = remember(motion) { Animatable(if (motion) 0f else 1f) }
+    LaunchedEffect(progress) {
+        if (motion) progress.animateTo(1f, tween(240))
+    }
+    Box(modifier.then(cloudIndicatorSize(height)), contentAlignment = Alignment.Center) {
+        Box(Modifier.graphicsLayer {
+            alpha = progress.value
+            scaleX = .65f + .35f * progress.value
+            scaleY = scaleX
+        }) {
+            MaterialGlyph(DiarySymbol.CHECK, height?.times(.66f) ?: 20.dp, LocalDiaryColors.current.success)
+        }
+    }
+}
+
+// The cloud outline spans 62.6 by 40.6 units with its stroke.
+private fun cloudIndicatorSize(height: Dp?): Modifier =
+    if (height == null) Modifier.size(24.dp) else Modifier.size(height * (62.6f / 40.6f), height)
 
 @Composable
 private fun CloudUploadIndicator(modifier: Modifier, color: Color, height: Dp?) {
@@ -169,9 +202,7 @@ private fun CloudUploadIndicator(modifier: Modifier, color: Color, height: Dp?) 
         )
     } else null
 
-    // The outline spans 62.6 by 40.6 units with its stroke.
-    val iconSize = if (height == null) Modifier.size(24.dp) else Modifier.size(height * (62.6f / 40.6f), height)
-    Spacer(modifier.then(iconSize).semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }
+    Spacer(modifier.then(cloudIndicatorSize(height)).semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }
         .drawWithCache {
             val cloud = Path().apply {
                 moveTo(16f, 50f)

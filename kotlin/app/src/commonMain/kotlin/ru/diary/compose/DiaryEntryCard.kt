@@ -43,7 +43,12 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.daysUntil
 import kotlinx.datetime.toInstant
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlin.time.Clock
+
+private val weekdayAbbreviations = listOf("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС")
 
 @Composable
 internal fun EntryCard(
@@ -135,7 +140,14 @@ private fun EntryWords(
         }
         if (section == "repeat_tasks") {
             val repeat = when (entry.repeatType) {
-                "week" -> "Дни недели: ${entry.repeatValue.toString().removePrefix("[").removeSuffix("]").replace(",", ", ")}"
+                "week" -> {
+                    val value = entry.repeatValue
+                    val days = (value as? JsonArray) ?: listOf(value)
+                    val labels = days.mapNotNull { day ->
+                        (day as? JsonPrimitive)?.intOrNull?.let { weekdayAbbreviations.getOrNull(it - 1) }
+                    }
+                    "Дни недели: ${labels.joinToString(", ")}"
+                }
                 "month" -> "Каждый месяц, ${entry.repeatValue}-го числа"
                 "year" -> "Каждый год, ${entry.repeatValue.toString().trim('"')}"
                 else -> if (entry.repeatValue.toString() == "1") "Каждый день" else "Каждые ${entry.repeatValue} дн."

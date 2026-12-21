@@ -50,7 +50,6 @@ import kotlin.io.encoding.Base64
 internal data class DiaryColors(
     val dark: Boolean, val background: Color, val surface: Color, val text: Color,
     val button: Color, val border: Color, val accent: Color, val warning: Color, val glass: String,
-    val outlined: Boolean = false,
     val mobile: Boolean = false,
     val success: Color = Color(0xff9bc5a5),
     val danger: Color = Color(0xfff28b82),
@@ -64,8 +63,8 @@ internal data class DiaryColors(
     val dialog: Color = surface,
     val inputSurface: Color = button,
 ) {
-    val muted get() = text.copy(alpha = .68f)
-    val softBorder get() = border.copy(alpha = .38f)
+    val muted get() = text.copy(alpha = .72f)
+    val softBorder get() = border.copy(alpha = .56f)
     val onPrimary get() = contrastInk(primary)
     val onAccent get() = contrastInk(accent)
     val inputFocusOutline: Color
@@ -76,7 +75,6 @@ internal data class DiaryColors(
             val contrast = maxOf(fillLuminance, outlineLuminance) / minOf(fillLuminance, outlineLuminance)
             return if (contrast >= 3f) accent else contrastInk(fill)
         }
-    val buttonText get() = if (glass == "liquid_glass") text else if (button.luminance() > .36f) Color(0xff171717) else Color.White
 }
 
 private fun contrastInk(fill: Color): Color {
@@ -128,23 +126,17 @@ internal fun DiaryTheme(state: DiaryState, mobile: Boolean, content: @Composable
     val text = parseColor(palette.value("TxtColor"), if (dark) fallback.text else Color(0xff0d0d0d))
     val inputSurface = parseColor(palette.value("BtnColor"), if (dark) fallback.button else Color(0xfff3f4f7))
     val progress = parseColor(accent, parseColor(palette.value("ProgressColor"), if (dark) fallback.accent else Color(0xff666666)))
-    val primary = if (accent.isEmpty()) progress else {
-        val shade = lerp(progress, if (dark) Color.White else Color.Black, .45f)
-        if (kotlin.math.abs(shade.luminance() - progress.luminance()) < .04f) {
-            lerp(progress, if (dark) Color.Black else Color.White, .25f)
-        } else shade
-    }
+    val primary = if (minimal && accent.isEmpty()) lerp(text, background, .08f) else progress
     val colors = DiaryColors(
         dark,
         background,
         parseColor(palette.value("ContBgColor"), if (dark) fallback.surface else Color(0xfff9fafc)),
         text,
-        parseColor(accent, inputSurface),
+        if (accent.isEmpty()) inputSurface else lerp(inputSurface, progress, .09f),
         parseColor(palette.value("BorderColor"), if (dark) fallback.border else Color(0xffd9d9e3)),
         progress,
         parseColor(palette.value("WarnTextColor"), if (dark) fallback.warning else Color(0xff8a6116)),
         effect,
-        settings.flag("border"),
         mobile = mobile,
         success = if (minimal) if (dark) Color(0xff9bc5a5) else Color(0xff28734a) else Color(0xff2e9e5b),
         danger = if (dark) Color(0xfff28b82) else if (minimal) Color(0xffb42318) else Color(0xffd64545),
@@ -152,19 +144,17 @@ internal fun DiaryTheme(state: DiaryState, mobile: Boolean, content: @Composable
         warningSurface = parseColor(palette.value("WarnBgColor"), if (dark) Color(0xff3a3424) else Color(0xfffff7df)),
         warningBorder = parseColor(palette.value("WarnBorderColor"), if (dark) Color(0xff7a6936) else Color(0xffe5c66b)),
         primary = primary,
-        categoryIcon = if (accent.isNotEmpty()) primary else if (minimal || settings.value("theme_style") == "nord") {
-            if (effect == "none") text else if (dark) lerp(text, Color.White, .3f) else lerp(progress, Color.Black, .28f)
-        } else progress,
-        categoryBackground = lerp(if (dark) Color(0xff161616) else Color.White, progress, if (effect == "none") .18f else .12f),
+        categoryIcon = lerp(primary, text, .36f),
+        categoryBackground = lerp(background, primary, if (dark) .13f else .08f),
         loading = parseColor(palette.value("LoadColor"), if (dark) fallback.loading else Color(0xfff7f7f8)),
         dialog = parseColor(palette.value("DialogOverlayColor"), if (dark) fallback.dialog else Color(0xfff7f7f8)),
         inputSurface = inputSurface,
     )
-    val scheme = if (dark) darkColorScheme(primary = colors.accent, onPrimary = colors.background,
+    val scheme = if (dark) darkColorScheme(primary = colors.accent, onPrimary = colors.onAccent,
         surface = colors.surface, onSurface = colors.text, background = colors.background, onBackground = colors.text,
         surfaceVariant = colors.button, onSurfaceVariant = colors.text, outline = colors.border,
         secondaryContainer = colors.button, onSecondaryContainer = colors.text)
-    else lightColorScheme(primary = colors.accent, onPrimary = colors.background,
+    else lightColorScheme(primary = colors.accent, onPrimary = colors.onAccent,
         surface = colors.surface, onSurface = colors.text, background = colors.background, onBackground = colors.text,
         surfaceVariant = colors.button, onSurfaceVariant = colors.text, outline = colors.border,
         secondaryContainer = colors.button, onSecondaryContainer = colors.text)
@@ -177,14 +167,15 @@ internal fun DiaryTheme(state: DiaryState, mobile: Boolean, content: @Composable
     }
     val scale = when (settings.value("font_size")) { "small" -> .85f; "large" -> 1.2f; else -> 1f }
     val base = Typography()
-    fun androidx.compose.ui.text.TextStyle.adjust() = copy(
+    fun androidx.compose.ui.text.TextStyle.adjust(tracking: Float = 0f) = copy(
+        letterSpacing = (tracking * scale).sp,
         fontFamily = family, fontSize = (fontSize.value * scale).sp, lineHeight = (lineHeight.value * scale).sp,
     )
     val typography = base.copy(bodyLarge = base.bodyLarge.adjust(), bodyMedium = base.bodyMedium.adjust(),
         bodySmall = base.bodySmall.adjust(), labelLarge = base.labelLarge.adjust(),
-        labelMedium = base.labelMedium.adjust(), labelSmall = base.labelSmall.adjust(), titleLarge = base.titleLarge.adjust(),
-        titleMedium = base.titleMedium.adjust(), headlineSmall = base.headlineSmall.adjust(),
-        headlineMedium = base.headlineMedium.adjust())
+        labelMedium = base.labelMedium.adjust(), labelSmall = base.labelSmall.adjust(), titleLarge = base.titleLarge.adjust(-.3f),
+        titleSmall = base.titleSmall.adjust(), titleMedium = base.titleMedium.adjust(-.15f),
+        headlineSmall = base.headlineSmall.adjust(-.5f), headlineMedium = base.headlineMedium.adjust(-.65f))
     val motion = settings.flag("dialog_animations", true)
     CompositionLocalProvider(LocalDiaryColors provides colors,
         LocalDiaryMotion provides motion,
@@ -219,9 +210,11 @@ internal fun Modifier.diaryPanel(radius: Int = 14, toolbar: Boolean = false, tas
             .72f to palette.accent.copy(alpha = .10f), 1f to palette.surface.copy(alpha = if (dark) .14f else .45f),
         )
     }
-    val edge = Color.White.copy(alpha = if (dark) .30f else .85f)
+    val edge = if (half) palette.softBorder else Color.White.copy(alpha = if (dark) .30f else .85f)
     return this.clip(shape).background(brush).border(1.dp, edge, shape)
 }
+
+internal const val mobileGlassToolbarRadius = 32
 
 private fun Modifier.mobileGlassToolbar(palette: DiaryColors, radius: Int): Modifier {
     val shape = RoundedCornerShape(radius.dp)

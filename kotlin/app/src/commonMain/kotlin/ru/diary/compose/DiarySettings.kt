@@ -48,9 +48,11 @@ internal fun SettingsPage(controller: DiaryController, state: DiaryState, page: 
             GroupsSettings(controller, state, Modifier.weight(1f))
             return@DiaryScreen
         }
+        val categories = page == "settings"
         val inset = if (mobile) 10.dp else 15.dp
-        Column(Modifier.weight(1f).fillMaxWidth().diaryPanel(16).verticalScroll(rememberScrollState()).padding(inset),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.weight(1f).fillMaxWidth().diaryPanel(16)
+            .verticalScroll(rememberScrollState()).padding(inset),
+            verticalArrangement = Arrangement.spacedBy(if (categories) 10.dp else 14.dp)) {
             when (page) {
                 "settings" -> SettingsCategories(controller, state)
                 "general" -> GeneralSettings(controller, state)
@@ -80,20 +82,23 @@ internal fun SettingsPage(controller: DiaryController, state: DiaryState, page: 
 
 @Composable
 private fun SettingsCategories(controller: DiaryController, state: DiaryState) {
+    SettingsHeading("Дневник")
     CategoryRow("Особые дела", DiarySymbol.AUTO_AWESOME, Modifier.tutorialTarget(Tip.Special)) { controller.open("special") }
     CategoryRow("Кастомизация", DiarySymbol.PALETTE, Modifier.tutorialTarget(Tip.Appearance)) { controller.open("customize") }
     TutorialGroup(Tip.Management) {
         CategoryExpansion("Управление делами", DiarySymbol.CHECKLIST) { ManageTasks(controller, state) }
         CategoryExpansion("Общие настройки", DiarySymbol.TUNE) { GeneralSettings(controller, state) }
     }
-    if (controller.platform.mobile) DiaryAction("Обновить дела", Modifier.tutorialTarget(Tip.MobileRefresh),
-        icon = DiarySymbol.REFRESH) { controller.refresh() }
+    if (controller.platform.mobile) CategoryRow("Обновить дела", DiarySymbol.REFRESH,
+        Modifier.tutorialTarget(Tip.MobileRefresh), trailing = null) { controller.refresh() }
     CategoryRow("Расписания", DiarySymbol.CALENDAR_MONTH, Modifier.tutorialTarget(Tip.Schedules)) { controller.open("schedules") }
+    SettingsHeading("Приложение")
     TutorialGroup(Tip.Protection) {
         CategoryRow("Безопасность", DiarySymbol.LOCK) { controller.open("security") }
         CategoryRow("Уведомления", DiarySymbol.NOTIFICATIONS) { controller.open("notifications") }
     }
     CategoryRow("Примечания", DiarySymbol.STICKY_NOTE_2, Modifier.tutorialTarget(Tip.Notes)) { controller.open("info") }
+    SettingsHeading("Прогресс и обучение")
     TutorialGroup(Tip.Awards) {
         CategoryRow("Достижения", DiarySymbol.EMOJI_EVENTS) { controller.open("achievements") }
         LeaderboardLink(controller)
@@ -102,14 +107,19 @@ private fun SettingsCategories(controller: DiaryController, state: DiaryState) {
     val resume = controller.tutorial == null && controller.tutorialStep != null
     CategoryRow(if (resume) "Продолжить обучение" else "Пройти обучение", DiarySymbol.PLAY_ARROW,
         Modifier.tutorialTarget(Tip.Replay), onClick = controller::requestTutorialFromSettings)
-    DiaryAction("Назад", onClick = controller::back)
-    if (state.version.isNotBlank()) Text("Версия: ${state.version}", style = MaterialTheme.typography.bodySmall)
+    if (state.version.isNotBlank()) Text("Версия ${state.version}", color = LocalDiaryColors.current.muted,
+        style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun SettingsHeading(title: String) {
+    Text(title, Modifier.padding(start = 4.dp, top = 6.dp), color = LocalDiaryColors.current.muted,
+        style = MaterialTheme.typography.labelLarge)
 }
 
 @Composable
 private fun GeneralSettings(controller: DiaryController, state: DiaryState) {
     val settings = state.settings
-    SettingSwitch("Разделитель внизу приложения\n(для телефона)", settings.flag("border")) { controller.settings("border", it) }
     SettingSwitch("Окно загрузки/обновления дел", settings.flag("load_screen", true)) { controller.settings("load_screen", it) }
     SettingSwitch("Открытие списка повторяющихся и отложенных как отдельные диалоги",
         settings.flag("special_tasks_separate_dialogs")) { controller.settings("special_tasks_separate_dialogs", it) }
@@ -515,7 +525,8 @@ private fun GroupsSettings(controller: DiaryController, state: DiaryState, modif
                 AnimatedVisibility(open) { GroupQuickActions(controller, group) }
             }
         }
-        Row(Modifier.align(Alignment.CenterHorizontally).tutorialTarget(Tip.GroupActions).diaryPanel(32, toolbar = true).padding(5.dp),
+        Row(Modifier.align(Alignment.CenterHorizontally).tutorialTarget(Tip.GroupActions)
+            .diaryPanel(mobileGlassToolbarRadius, toolbar = true).padding(5.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             SymbolButton(DiarySymbol.UNDO, "Отменить последнее действие", size = 44.dp, radius = 22.dp,
                 fill = Color.Transparent, enabled = state.canUndo) { controller.perform("undo") }

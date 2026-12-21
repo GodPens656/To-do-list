@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -31,6 +30,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -55,12 +56,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal const val ALL_TASKS = "__all_tasks__"
 private val homeSearchHeight = 48.dp
 private val mobileActionHeight = 56.dp
-private const val mobileActionRadius = 24
 internal val taskSortOptions = listOf("disabled" to "Отключено",
     "priority_desc" to "По важности - по убыванию", "priority_asc" to "По важности - по возрастанию",
     "deadline_desc" to "По дедлайну - по убыванию", "deadline_asc" to "По дедлайну - по возрастанию",
@@ -174,8 +174,13 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
                         showSearch = false
                     }
                 } else {
-                    DiaryAction(searchLabel, Modifier.weight(1f), icon = DiarySymbol.SEARCH, minHeight = homeSearchHeight,
-                        contentAlignment = Alignment.Start) { showSearch = true }
+                    Row(Modifier.weight(1f).heightIn(min = homeSearchHeight)
+                        .clip(RoundedCornerShape(12.dp)).background(colors.inputSurface)
+                        .clickable(role = Role.Button) { showSearch = true }.padding(horizontal = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        MaterialGlyph(DiarySymbol.SEARCH, 22.dp, colors.muted)
+                        Text("$searchLabel…", color = colors.muted, style = MaterialTheme.typography.bodyLarge)
+                    }
                 }
                 if (!isNotes) TaskFilterButton(filterApplied) { controller.open("filter") }
             }
@@ -245,7 +250,6 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
         }
         if (toolbarPosition == "bottom" && !bottomOverlay) ActionBar(actions, controller, false)
         if (groupPosition == "bottom") tabs()
-        if (mobile && colors.outlined) Spacer(Modifier.height(20.dp))
     }
 }
 
@@ -282,13 +286,6 @@ private fun GroupTabBar(groups: List<Group>, selected: Group, mobile: Boolean, s
                     val ink = if (covered) colors.onAccent else colors.muted
                     val requester = remember { BringIntoViewRequester() }
                     LaunchedEffect(active) { if (active) requester.bringIntoView() }
-                    val drag = if (group.id == ALL_TASKS) Modifier else Modifier.pointerInput(groups) {
-                        var dx = 0f
-                        detectDragGesturesAfterLongPress(onDragStart = { dx = 0f }, onDragEnd = {
-                            val ids = reordered(groups.drop(1).map(Group::id), group.id, dragSteps(dx, 66.dp.toPx(), 26.dp.toPx()))
-                            if (ids != null) controller.perform("reorder", "section" to "groups", "group" to null, "ids" to ids)
-                        }) { change, amount -> change.consume(); dx += amount.x }
-                    }
                     var menu by remember { mutableStateOf(false) }
                     val context = if (mobile || group.id == ALL_TASKS) Modifier else Modifier.pointerInput(group.id) {
                         awaitPointerEventScope {
@@ -310,7 +307,7 @@ private fun GroupTabBar(groups: List<Group>, selected: Group, mobile: Boolean, s
                         tabBounds[group.id] = bounds
                         if (active && firstBounds == null) firstBounds = bounds
                     }) {
-                        Box(drag.then(context).bringIntoViewRequester(requester).heightIn(min = buttonSize)
+                        Box(context.bringIntoViewRequester(requester).heightIn(min = buttonSize)
                             .clip(CircleShape).selectable(active, role = Role.Tab) { select(group.id) },
                             contentAlignment = Alignment.Center) {
                             Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -342,13 +339,11 @@ private data class HomeAction(
 private fun MobileActionDock(
     actions: List<HomeAction>, controller: DiaryController, backdrop: Pair<GraphicsLayer, BlurEffect>?, modifier: Modifier,
 ) {
-    val colors = LocalDiaryColors.current
     var dockOffset by remember { mutableStateOf(Offset.Zero) }
     val trackDock = if (backdrop == null) Modifier else Modifier.onPlaced { dockOffset = it.positionInParent() }
     Box(modifier.fillMaxWidth().then(trackDock).padding(bottom = 8.dp)) {
         backdrop?.let { (layer, blur) ->
-            Box(Modifier.matchParentSize().clip(RoundedCornerShape(mobileActionRadius.dp))
-                .background(colors.background.copy(alpha = .82f))
+            Box(Modifier.matchParentSize().clip(RoundedCornerShape(mobileGlassToolbarRadius.dp))
                 .graphicsLayer { renderEffect = blur }
                 .drawBehind { translate(-dockOffset.x, -dockOffset.y) { drawLayer(layer) } })
         }
@@ -369,7 +364,12 @@ private fun ActionBar(actions: List<HomeAction>, controller: DiaryController, ve
             if (busyLocally) LoadingRing()
         }
     } else {
-        Column(Modifier.fillMaxWidth().diaryPanel(if (mobile) mobileActionRadius else 16, toolbar = true).padding(6.dp)) {
+        val radius = when {
+            !mobile -> 16
+            colors.glass == "none" -> 24
+            else -> mobileGlassToolbarRadius
+        }
+        Column(Modifier.fillMaxWidth().diaryPanel(radius, toolbar = true).padding(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 actions.forEach { action ->
                     ActionBarButton(action, mobile, if (mobile) Modifier.weight(1f) else Modifier)
@@ -421,28 +421,37 @@ private fun ActionBarButton(action: HomeAction, labelled: Boolean, modifier: Mod
 private fun TaskOverview(group: Group, total: Int, complete: Int, shown: Int, searched: Boolean, mobile: Boolean) {
     if (!group.showTitle && !group.showCompletionCounter && !searched) return
     val colors = LocalDiaryColors.current
-    Column(Modifier.fillMaxWidth().tutorialTarget(Tip.Progress), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (group.showTitle) {
-            Text(group.name, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold,
-                style = if (mobile) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Row(Modifier.fillMaxWidth().tutorialTarget(Tip.Progress), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (group.showTitle) {
+                Text(group.name, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold,
+                    style = if (mobile) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            val summary = when {
+                searched -> "Найдено $shown из $total"
+                !group.showCompletionCounter || total == 0 -> null
+                group.type == "notes" -> "Заметок: $total"
+                else -> "Выполнено $complete из $total  ·  Осталось ${total - complete}"
+            }
+            if (summary != null) Text(summary, color = colors.muted, style = MaterialTheme.typography.bodyMedium)
         }
-        val summary = when {
-            searched -> "Найдено $shown из $total"
-            !group.showCompletionCounter || total == 0 -> null
-            group.type == "notes" -> "Заметок: $total"
-            else -> "Выполнено $complete из $total  ·  Осталось ${total - complete}"
-        }
-        if (summary != null) Text(summary, color = colors.muted, style = MaterialTheme.typography.bodySmall)
         if (!searched && group.showCompletionCounter && group.type != "notes" && total > 0) key(group.id) {
             val target = complete.toFloat() / total
             val progress by animateFloatAsState(target, if (LocalDiaryMotion.current) tween(250) else snap(), label = "Прогресс дел")
-            Box(Modifier.widthIn(max = 320.dp).fillMaxWidth().height(5.dp).clip(CircleShape)
-                .background(colors.progressTrack).drawBehind {
-                    val width = size.width * progress
-                    if (width > 0f) drawRoundRect(colors.accent, size = Size(width, size.height),
-                        cornerRadius = CornerRadius(size.height / 2))
-                }.semantics { progressBarRangeInfo = ProgressBarRangeInfo(target, 0f..1f) })
+            val label = MaterialTheme.typography.labelMedium
+            val diameter = with(LocalDensity.current) { maxOf(56.dp, label.fontSize.toDp() * 4 + 12.dp) }
+            Box(Modifier.size(diameter).semantics { progressBarRangeInfo = ProgressBarRangeInfo(target, 0f..1f) }
+                .padding(3.dp).drawBehind {
+                    val stroke = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(colors.progressTrack, style = stroke)
+                    if (progress > 0f) drawArc(if (target == 1f) colors.success else colors.accent,
+                        -90f, 360f * progress, useCenter = false, style = stroke)
+                }, contentAlignment = Alignment.Center) {
+                Text("${(target * 100).roundToInt()}%", style = label,
+                    fontWeight = FontWeight.Bold, maxLines = 1)
+            }
         }
     }
 }
@@ -461,17 +470,6 @@ private fun EmptyEntries(notes: Boolean, searched: Boolean, action: () -> Unit) 
         DiaryAction(if (searched) "Очистить поиск" else if (notes) "Добавить заметку" else "Добавить дело",
             icon = if (searched) null else DiarySymbol.ADD, primary = !searched, minHeight = 48.dp, onClick = action)
     }
-}
-
-internal fun dragSteps(distance: Float, row: Float, threshold: Float): Int =
-    if (abs(distance) < threshold) 0 else (distance / row).toInt().let { if (it != 0) it else if (distance > 0) 1 else -1 }
-
-internal fun reordered(ids: List<String>, id: String, distance: Int): List<String>? {
-    val from = ids.indexOf(id)
-    if (from < 0) return null
-    val to = (from + distance).coerceIn(0, ids.lastIndex)
-    if (from == to) return null
-    return ids.toMutableList().apply { removeAt(from); add(to, id) }
 }
 
 internal fun Map<String, List<Entry>>.toSortedDateGroups(): List<List<Entry>> =

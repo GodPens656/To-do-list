@@ -141,7 +141,7 @@ internal fun Modifier.tutorialTarget(tip: Tip): Modifier = composed {
 
 @Composable
 internal fun TutorialGroup(tip: Tip, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.tutorialTarget(tip), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+    Column(Modifier.tutorialTarget(tip), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
 
 @Composable

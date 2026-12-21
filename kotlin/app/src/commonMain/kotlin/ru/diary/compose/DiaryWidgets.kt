@@ -288,7 +288,7 @@ internal fun SymbolButton(
     asset: String? = null,
     size: Dp = 40.dp,
     iconSize: Dp = 22.dp,
-    radius: Dp = 13.dp,
+    radius: Dp = 12.dp,
     fill: Color = LocalDiaryColors.current.button,
     tint: Color = LocalDiaryColors.current.text,
     enabled: Boolean = true,
@@ -316,9 +316,11 @@ internal fun DiaryAction(
 ) {
     val colors = LocalDiaryColors.current
     val fill = if (primary) colors.primary else colors.button
-    val ink = if (primary) colors.onPrimary else colors.buttonText
+    val ink = if (primary) colors.onPrimary else colors.text
+    val shape = RoundedCornerShape(12.dp)
     Row(modifier.heightIn(min = minHeight).alpha(if (enabled) 1f else .45f)
-        .clip(CircleShape).background(fill).border(1.dp, colors.softBorder, CircleShape)
+        .clip(shape).background(fill)
+        .then(if (primary) Modifier else Modifier.border(1.dp, colors.softBorder, shape))
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 16.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, contentAlignment),
@@ -331,24 +333,22 @@ internal fun DiaryAction(
 @Composable
 internal fun CategoryRow(
     title: String, icon: DiarySymbol, modifier: Modifier = Modifier,
-    trailing: DiarySymbol = DiarySymbol.CHEVRON_RIGHT, expanded: Boolean? = null, onClick: () -> Unit,
+    trailing: DiarySymbol? = DiarySymbol.CHEVRON_RIGHT, expanded: Boolean? = null, onClick: () -> Unit,
 ) {
     val colors = LocalDiaryColors.current
-    val shape = RoundedCornerShape(12.dp)
-    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(colors.button)
-        .border(1.dp, colors.softBorder, shape).clickable(role = Role.Button, onClick = onClick)
+    val surface = if (expanded == null) Modifier.diaryPanel(16) else Modifier
+    Row(modifier.fillMaxWidth().heightIn(min = 56.dp).then(surface)
+        .clickable(role = Role.Button, onClick = onClick)
         .semantics { if (expanded != null) stateDescription = if (expanded) "Развёрнуто" else "Свёрнуто" }
-        .padding(start = 4.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        val badge = RoundedCornerShape(12.dp)
-        Box(Modifier.size(40.dp).clip(badge).background(colors.categoryBackground)
-            .then(if (colors.glass != "none") Modifier.border(1.dp, colors.categoryIcon.copy(alpha = .35f), badge) else Modifier),
+        .padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).background(colors.categoryBackground, RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center) {
-            MaterialGlyph(icon, 24.dp, colors.categoryIcon)
+            MaterialGlyph(icon, 21.dp, colors.categoryIcon)
         }
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
         if (expanded == null) {
-            MaterialGlyph(trailing, 20.dp, colors.muted)
+            if (trailing != null) MaterialGlyph(trailing, 20.dp, colors.muted)
         } else {
             val rotation by animateFloatAsState(if (expanded) 180f else 0f,
                 if (LocalDiaryMotion.current) tween(160) else snap(), label = "Стрелка раздела")
@@ -373,10 +373,8 @@ internal fun ControlledCategory(
     title: String, icon: DiarySymbol, expanded: Boolean, change: (Boolean) -> Unit, modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val colors = LocalDiaryColors.current
-    val shape = RoundedCornerShape(12.dp)
     val motion = LocalDiaryMotion.current
-    Column(modifier.clip(shape).background(colors.surface).border(1.dp, colors.softBorder, shape)) {
+    Column(modifier.diaryPanel(16)) {
         CategoryRow(title, icon, expanded = expanded) { change(!expanded) }
         AnimatedVisibility(expanded,
             enter = if (motion) expandVertically(tween(190), expandFrom = Alignment.Top) else EnterTransition.None,

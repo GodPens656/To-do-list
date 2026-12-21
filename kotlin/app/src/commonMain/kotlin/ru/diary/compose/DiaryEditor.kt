@@ -186,7 +186,7 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                 multiline = true, autofocus = desktop && controller.tutorial == null, shiftEnterLineBreak = desktop)
             Text("$length/1000 символов", Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodySmall,
                 color = if (length > 1000) colors.danger else colors.muted)
-            EditorCheckbox(if (note) "Сворачивать ли заметку" else "Сворачивать ли дело", collapsed || length > 500, length <= 500) {
+            EditorCheckbox(if (note) "Сворачивать заметку" else "Сворачивать дело", collapsed || length > 500, length <= 500) {
                 collapsed = it
             }
             if (!note || entry == null && groups.size > 1) Choice(if (note) "Группа заметок" else "Группа дел",
@@ -253,7 +253,7 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                     validation = ""
                 }, "Время появления · ЧЧ:ММ (необязательно)", Modifier.fillMaxWidth().tutorialTarget(Tip.PostponedTime), numeric = true)
             }
-            if (!note) ControlledCategory("Дополнительная информация", DiarySymbol.INFO_OUTLINE, infoOpen, { infoOpen = it },
+            if (!note) ControlledCategory("Детали дела", DiarySymbol.INFO_OUTLINE, infoOpen, { infoOpen = it },
                 Modifier.tutorialTarget(Tip.Details)) {
                 EditorCheckbox("Напоминать о деле", reminder) { reminder = it }
                 Text("Выберите дополнительную информацию о деле", style = MaterialTheme.typography.bodyLarge)
@@ -272,7 +272,7 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                 if (mode == "deadline" && repeating) DiaryField(days, { days = it }, "Дней до дедлайна",
                     Modifier.fillMaxWidth().tutorialTarget(Tip.RepeatDeadline), numeric = true)
             }
-            ControlledCategory("Прикрепление файлов", DiarySymbol.ATTACH_FILE, attachmentsOpen, { attachmentsOpen = it },
+            ControlledCategory("Вложения", DiarySymbol.ATTACH_FILE, attachmentsOpen, { attachmentsOpen = it },
                 Modifier.tutorialTarget(Tip.Files)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     DiaryAction(if (controller.platform.mobile) "Прикрепить файл" else "Прикрепить файлы", icon = DiarySymbol.ATTACH_FILE) {

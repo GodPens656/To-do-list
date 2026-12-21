@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -970,6 +971,61 @@ class DiaryScreenTest {
     }
 
     @Test
+    fun dropboxRetryShowsTheResultAndDoesNotReopenAfterDismissal() = runBlocking {
+        val requests = Channel<Unit>(Channel.UNLIMITED)
+        val responses = Channel<String>()
+        val controller = DiaryController(PreviewPlatform(false) { request ->
+            when (diaryJson.parseToJsonElement(request).jsonObject.value("action")) {
+                "snapshot" -> """{"data":{"cloud_configured":true,"cloud_connected":false}}"""
+                "check_dropbox" -> {
+                    requests.send(Unit)
+                    responses.receive()
+                }
+                else -> error("Unexpected bridge call")
+            }
+        }, this)
+        controller.update()
+        assertEquals(DropboxCheck.Idle, controller.offlineDialog)
+        suspend fun check(response: String, dismiss: Boolean = false) {
+            controller.retryDropbox()
+            controller.retryDropbox()
+            assertEquals(DropboxCheck.Checking, controller.offlineDialog)
+            val job = coroutineContext[Job]!!.children.single()
+            withTimeout(5_000) {
+                requests.receive()
+                if (dismiss) controller.dismissOfflineDialog()
+                responses.send(response)
+                job.join()
+            }
+        }
+        check("""{"data":{"connected":false,"message":"Ошибка соединения с Dropbox."}}""")
+        assertEquals(DropboxCheck.Failed("Ошибка соединения с Dropbox."), controller.offlineDialog)
+        assertTrue(controller.state!!.cloudOffline)
+        check("""{"data":{"connected":true}}""")
+        assertEquals(DropboxCheck.Connected, controller.offlineDialog)
+        assertTrue(controller.state!!.cloudConnected == true)
+        controller.dismissOfflineDialog()
+        controller.update()
+        check("""{"data":{"connected":true}}""", dismiss = true)
+        assertFalse(controller.showOfflineDialog)
+        assertTrue(controller.state!!.cloudConnected == true)
+    }
+
+    @Test
+    fun rendersDropboxRetryAtPhoneWidth() {
+        val states = listOf(DropboxCheck.Idle, DropboxCheck.Checking,
+            DropboxCheck.Failed("Ошибка соединения с Dropbox."), DropboxCheck.Connected)
+        val images = states.mapIndexed { index, status ->
+            render(320, 620, "dropbox-retry-$index") {
+                DiaryTheme(fixture(true), true) {
+                    DropboxOfflineDialog(status, retry = {}, dismiss = {})
+                }
+            }
+        }
+        assertTrue(images.zipWithNext().all { (before, after) -> !before.contentEquals(after) })
+    }
+
+    @Test
     fun offlineDialogFollowsDropboxConnectionAndCanBeDismissed() = runBlocking {
         var configured = false
         var connected = false
@@ -1061,6 +1117,54 @@ class DiaryScreenTest {
         }
     }
 
+    private fun animationFrames(scene: ImageComposeScene): (Long) -> BufferedImage {
+        var frameTime = 0L
+        scene.render(0).close()
+        return { milliseconds ->
+            while (frameTime + 16 < milliseconds) {
+                frameTime += 16
+                scene.render(frameTime * 1_000_000L).close()
+            }
+            frameTime = milliseconds
+            scene.render(frameTime * 1_000_000L).use { image ->
+                image.encodeToData()!!.use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
+            }
+        }
+    }
+
+    @Test
+    fun uploadCheckDrawsThenFadesAndRespectsReducedMotion() {
+        var motion by mutableStateOf(true)
+        val scene = ImageComposeScene(224, 144, density = Density(3f), coroutineContext = Dispatchers.Unconfined) {
+            CompositionLocalProvider(LocalDiaryMotion provides motion) {
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    DiaryOperationIndicator(uploading = false, uploadSucceeded = true, uploadHeight = 48.dp)
+                }
+            }
+        }
+        val frame = animationFrames(scene)
+        fun checkPixels(ms: Long): Int {
+            val image = frame(ms)
+            System.getenv("DIARY_RENDER_DIR")?.let { output ->
+                ImageIO.write(image, "png", File(output).apply { mkdirs() }.resolve("sync-$ms.png"))
+            }
+            return image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+                .count { Color(it).green > .5f }
+        }
+        try {
+            assertEquals(0, checkPixels(80))
+            val partial = checkPixels(260)
+            val full = checkPixels(800)
+            assertTrue(partial in 1 until full, "Check pixels at 260 ms: $partial, at 800 ms: $full")
+            assertEquals(0, checkPixels(1_200))
+            motion = false
+            assertEquals(full, checkPixels(1_250))
+            assertEquals(full, checkPixels(2_500))
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test
     fun uploadArrowFillsFromBottomAndRestartsWithTheCloudInPlace() {
         val scene = ImageComposeScene(224, 144, density = Density(3f), coroutineContext = Dispatchers.Unconfined) {
@@ -1068,17 +1172,7 @@ class DiaryScreenTest {
                 DiaryOperationIndicator(uploading = true, color = Color.Cyan, uploadHeight = 48.dp)
             }
         }
-        var frameTime = 0L
-        fun frame(milliseconds: Long): BufferedImage {
-            while (frameTime + 16 < milliseconds) {
-                frameTime += 16
-                scene.render(frameTime * 1_000_000L).close()
-            }
-            frameTime = milliseconds
-            return scene.render(frameTime * 1_000_000L).use { image ->
-                image.encodeToData()!!.use { ImageIO.read(ByteArrayInputStream(it.bytes)) }
-            }
-        }
+        val frame = animationFrames(scene)
         fun coloredRows(image: BufferedImage) = (0 until image.height).filter { row ->
             (0 until image.width).any { column ->
                 val color = Color(image.getRGB(column, row))
@@ -1088,7 +1182,6 @@ class DiaryScreenTest {
         fun cloudTop(image: BufferedImage) = image.getRGB(0, 0, image.width, 28, null, 0, image.width)
 
         try {
-            scene.render(0).close()
             val start = frame(32)
             val partial = frame(780)
             val full = frame(1_600)
@@ -1144,9 +1237,11 @@ class DiaryScreenTest {
     @Test
     fun rendersLeaderboardAndGroupControlsAtPhoneWidths() = runBlocking {
         val people = listOf("Алиса", "Марк", "Саша", "Елизавета", "Александр").mapIndexed { i, name ->
-            jsonObject("name" to name, "me" to (i == 4), "awards" to (14 - i), "points" to (300 - 10 * i),
+            jsonObject("name" to name, "me" to (i == 4), "awards" to (14 - i),
+                "points" to if (i == 0) null else 5370 - 10 * i,
                 "hints" to jsonObject("awards" to "До 4-го места — ещё 1 награда"),
-                "best" to (35 - i), "rank" to jsonObject("awards" to i + 1, "points" to i + 1, "best" to i + 1))
+                "current_streak" to i, "rank" to jsonObject("awards" to i + 1,
+                    "points" to i.takeIf { it > 0 }, "current_streak" to 5 - i))
         }
         val state = fixture(true).copy(cloudConfigured = true)
         for (width in listOf(320, 390)) {
@@ -1175,6 +1270,22 @@ class DiaryScreenTest {
                     assertTrue(pixels.size > 4000)
                     System.getenv("DIARY_RENDER_DIR")?.let { output ->
                         File(output).apply { mkdirs() }.resolve("$page-$width.png").writeBytes(pixels)
+                    }
+                    if (page == "leaderboard") {
+                        scene.mouse(PointerEventType.Press, width / 2f, 150f)
+                        scene.mouse(PointerEventType.Release, width / 2f, 150f)
+                        val points = scene.render(540_000_000L).use { it.encodeToData()!!.use { data -> data.bytes } }
+                        assertFalse(points.contentEquals(pixels))
+                        System.getenv("DIARY_RENDER_DIR")?.let { output ->
+                            File(output).resolve("leaderboard-points-$width.png").writeBytes(points)
+                        }
+                        scene.mouse(PointerEventType.Press, width * .75f, 150f)
+                        scene.mouse(PointerEventType.Release, width * .75f, 150f)
+                        val streak = scene.render(740_000_000L).use { it.encodeToData()!!.use { data -> data.bytes } }
+                        assertFalse(streak.contentEquals(points))
+                        System.getenv("DIARY_RENDER_DIR")?.let { output ->
+                            File(output).resolve("leaderboard-streak-$width.png").writeBytes(streak)
+                        }
                     }
                 } finally {
                     scene.close()

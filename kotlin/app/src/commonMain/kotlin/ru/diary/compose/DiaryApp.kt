@@ -8,7 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -29,7 +31,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.input.key.Key
@@ -62,6 +66,13 @@ import kotlinx.serialization.json.*
 
 private const val TUTORIAL_COMPLETED = "tutorial_completed"
 
+internal sealed interface DropboxCheck {
+    data object Idle : DropboxCheck
+    data object Checking : DropboxCheck
+    data object Connected : DropboxCheck
+    data class Failed(val message: String) : DropboxCheck
+}
+
 internal class DiaryController(
     val platform: DiaryPlatform,
     private val scope: CoroutineScope,
@@ -82,8 +93,9 @@ internal class DiaryController(
     var showUploadSuccess by mutableStateOf(false)
         private set
     private var uploadSuccessTimer: Job? = null
-    var showOfflineDialog by mutableStateOf(false)
+    var offlineDialog by mutableStateOf<DropboxCheck?>(null)
         private set
+    val showOfflineDialog get() = offlineDialog != null
     var failure by mutableStateOf("")
         private set
     val firstFrameReady get() = !ready || state != null || loadingPage || failure.isNotEmpty()
@@ -204,10 +216,12 @@ internal class DiaryController(
         }
     }
 
-    suspend fun refreshInBackground(localOnly: Boolean = false) {
-        if (busy || !serial.tryLock()) return
+    suspend fun refreshInBackground(command: String = "background_refresh") {
+        // A shared refresh can coincide with the regular ten-minute sync.
+        if (command == "refresh_shared") serial.lock()
+        else if (busy || !serial.tryLock()) return
         try {
-            update(if (localOnly) "snapshot" else "background_refresh")
+            update(command)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -243,7 +257,7 @@ internal class DiaryController(
         } else if (completed) {
             showUploadSuccess = true
             uploadSuccessTimer = scope.launch {
-                delay(1_200)
+                delay(UploadSuccessDurationMs.toLong())
                 showUploadSuccess = false
             }
         }
@@ -263,10 +277,12 @@ internal class DiaryController(
             tutorialStep = savedTutorialTip(result.settings.value("tutorial_step"), platform.mobile)
         }
         updateUploadStatus(result.uploadPending, result.uploadSucceeded)
-        if (!result.cloudOffline || !result.settings.flag(SHOW_DROPBOX_OFFLINE_WARNING, true)) {
-            showOfflineDialog = false
-        } else if (result.uploadBlocked || old?.cloudOffline != true || action == "sync") {
-            showOfflineDialog = true
+        offlineDialog = when {
+            result.locked || !result.cloudConfigured || !result.settings.flag(SHOW_DROPBOX_OFFLINE_WARNING, true) -> null
+            result.cloudConnected == true && offlineDialog == DropboxCheck.Connected -> DropboxCheck.Connected
+            !result.cloudOffline -> null
+            result.uploadBlocked || old?.cloudOffline != true || action == "sync" -> DropboxCheck.Idle
+            else -> offlineDialog
         }
         if (!result.locked) {
             val reminders = result.reminders()
@@ -303,8 +319,28 @@ internal class DiaryController(
     fun refresh() = work(showLoading = true) {
         update(if (state?.cloudConfigured == true) "sync" else "snapshot")
     }
+    fun retryDropbox() {
+        if (offlineDialog != DropboxCheck.Idle && offlineDialog !is DropboxCheck.Failed) return
+        offlineDialog = DropboxCheck.Checking
+        work(showBusy = false) {
+            val fallback = "Не удалось проверить подключение к Dropbox. Попробуйте ещё раз."
+            val result = try {
+                val response = platform.call("check_dropbox").jsonObject
+                if (response.flag("connected")) DropboxCheck.Connected
+                else DropboxCheck.Failed(response.value("message", fallback))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                DropboxCheck.Failed(fallback)
+            }
+            state = state?.copy(cloudConnected = result == DropboxCheck.Connected)
+            // Closing the dialog while the request runs must not reopen it.
+            if (offlineDialog == DropboxCheck.Checking) offlineDialog = result
+        }
+    }
+
     fun dismissOfflineDialog(hideFutureWarnings: Boolean = false) {
-        showOfflineDialog = false
+        offlineDialog = null
         if (hideFutureWarnings) settings(SHOW_DROPBOX_OFFLINE_WARNING, false)
     }
     fun dismissAward() { if (awardQueue.isNotEmpty()) awardQueue.removeAt(0) }
@@ -406,6 +442,15 @@ internal fun DiaryApp(
             controller.refreshInBackground()
         }
     }
+    val sharedMinutes = state.settings.value("shared_refresh_minutes", "10").toIntOrNull() ?: 10
+    val refreshShared = state.version.isNotEmpty() && !state.locked && state.cloudConfigured && state.groups.any(Group::isShared)
+    LaunchedEffect(controller, refreshShared, sharedMinutes) {
+        if (!refreshShared || sharedMinutes <= 0) return@LaunchedEffect
+        while (true) {
+            delay(sharedMinutes * 60_000L)
+            controller.refreshInBackground("refresh_shared")
+        }
+    }
     LaunchedEffect(state.locked, state.postponed) {
         if (state.locked || state.postponed.isEmpty()) return@LaunchedEffect
         while (true) {
@@ -414,7 +459,7 @@ internal fun DiaryApp(
             if (state.postponed.any { entry ->
                 legacyDate(entry.date)?.let { it < now.date || (it == now.date && entry.appearanceTime <= clock) } == true
             }) {
-                controller.refreshInBackground(localOnly = true)
+                controller.refreshInBackground("snapshot")
             }
             delay((60 - now.second) * 1000L - now.nanosecond / 1_000_000)
         }
@@ -490,8 +535,10 @@ internal fun DiaryApp(
                         confirmButton = { DiaryAction("Подтвердить", primary = true) { controller.alert = null; alert.accept() } },
                         dismissButton = { DiaryAction("Отмена") { controller.alert = null } })
                 }
-                if (controller.showOfflineDialog && controller.alert == null && controller.image == null) {
-                    DropboxOfflineDialog(controller::dismissOfflineDialog)
+                if (controller.alert == null && controller.image == null) {
+                    controller.offlineDialog?.let { status ->
+                        DropboxOfflineDialog(status, controller::retryDropbox, controller::dismissOfflineDialog)
+                    }
                 }
                 controller.availableUpdate?.takeUnless { controller.showOfflineDialog }?.let { update ->
                     val uri = LocalUriHandler.current
@@ -560,19 +607,34 @@ private fun DialogCheckbox(label: String, checked: Boolean, change: (Boolean) ->
 }
 
 @Composable
-private fun DropboxOfflineDialog(dismiss: (Boolean) -> Unit) {
+internal fun DropboxOfflineDialog(status: DropboxCheck, retry: () -> Unit, dismiss: (Boolean) -> Unit) {
+    val colors = LocalDiaryColors.current
     var hideFutureWarnings by remember { mutableStateOf(false) }
     val close = { dismiss(hideFutureWarnings) }
     DiaryDialog(
         onDismissRequest = close,
-        title = { Text("Нет подключения к Dropbox") },
+        title = { Text(if (status == DropboxCheck.Connected) "Подключение восстановлено" else "Нет подключения к Dropbox") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Изменения сохраняются локально. Проверьте подключение к интернету и обновите дела.")
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val message = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                when (status) {
+                    DropboxCheck.Idle -> Text("Изменения сохраняются на этом устройстве.")
+                    DropboxCheck.Checking -> Row(message, verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LoadingRing(size = 18.dp)
+                        Text("Проверяем подключение…")
+                    }
+                    DropboxCheck.Connected -> Text("Dropbox доступен. Для синхронизации обновите дела.", message)
+                    is DropboxCheck.Failed -> Text(status.message, message, color = colors.danger)
+                }
+                if (status != DropboxCheck.Connected) {
+                    DiaryAction("Попробовать подключиться", Modifier.fillMaxWidth(), primary = true,
+                        enabled = status != DropboxCheck.Checking, onClick = retry)
+                }
                 DialogCheckbox("Больше не показывать", hideFutureWarnings) { hideFutureWarnings = it }
             }
         },
-        confirmButton = { DiaryAction("OK", primary = true, onClick = close) },
+        confirmButton = { DiaryAction("Закрыть", primary = status == DropboxCheck.Connected, onClick = close) },
     )
 }
 

@@ -109,10 +109,6 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
         crop = DraftCrop(id, attachment, controller.platform.attachmentFile(attachment, "preview"))
     }
     val length = remember(text) { text.count { it !in '\uDC00'..'\uDFFF' } }
-    val name = remember(text) { text.trim().replace(Regex("\\s+"), " ") }
-    val duplicate = !note && name.isNotEmpty() && state.tasks.any {
-        it.id != entry?.id && it.group == group && it.title.trim().replace(Regex("\\s+"), " ").equals(name, true)
-    }
     val title = when (editor.section) {
         "notes" -> if (entry == null) "Новая заметка" else "Редактирование заметки"
         "repeat_tasks" -> if (entry == null) "Новое повторяющееся дело" else "Редактирование повторяющегося дела"
@@ -190,7 +186,6 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                 multiline = true, autofocus = desktop && controller.tutorial == null, shiftEnterLineBreak = desktop)
             Text("$length/1000 символов", Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodySmall,
                 color = if (length > 1000) colors.danger else colors.muted)
-            if (duplicate) Text("В этой группе уже есть дело с таким названием.", color = colors.warning)
             EditorCheckbox(if (note) "Сворачивать ли заметку" else "Сворачивать ли дело", collapsed || length > 500, length <= 500) {
                 collapsed = it
             }

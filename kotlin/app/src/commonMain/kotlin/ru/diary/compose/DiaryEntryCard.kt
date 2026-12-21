@@ -198,7 +198,7 @@ private fun EntryWords(
                 Text("Создано: ${entry.created}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
             }
             "deadline" -> if (entry.deadline.isNotBlank()) {
-                TaskBadge(DiarySymbol.SCHEDULE, "До ${entry.deadline}", deadlineColor(legacyDate(entry.deadline), colors))
+                TaskBadge(DiarySymbol.SCHEDULE, "На ${entry.deadline}", deadlineColor(legacyDate(entry.deadline), colors))
             }
             "priority" -> PriorityBadge(entry.priority)
             "execution_period" -> ExecutionBadge(entry)
@@ -317,6 +317,16 @@ internal fun EntryMenu(controller: DiaryController, entry: Entry, section: Strin
             if (section == "repeat_tasks") MenuAction(if (entry.disabled) "Включить повтор" else "Отключить повтор",
                 if (entry.disabled) DiarySymbol.PLAY_ARROW else DiarySymbol.PAUSE) {
                 close { controller.perform("repeat_disabled", "id" to entry.id, "disabled" to !entry.disabled) }
+            }
+            if (section == "tasks") {
+                controller.state?.groups?.firstOrNull { it.id == entry.group && it.type == "tasks" }?.let { group ->
+                    MenuAction("Удалить выполненное", DiarySymbol.DELETE) {
+                        close {
+                            beforeChange()
+                            controller.confirmTaskDeletion("Удалить все выполненные дела", group, true)
+                        }
+                    }
+                }
             }
             MenuAction("Удалить", DiarySymbol.DELETE) {
                 close {

@@ -31,10 +31,10 @@ internal fun LeaderboardLink(controller: DiaryController) {
 
 private enum class Ranking(val field: String, val label: String, val caption: String, val unit: String) {
     Awards("awards", "Награды", "Открыто наград", " / 16"),
-    Points("points", "Баллы", "Баллы за 7 дней", " б."),
-    Streak("best", "Серия", "Лучшая серия", " дн.");
+    Points("points", "Баллы", "Баллы за всё время", " б."),
+    Streak("current_streak", "Серия", "Текущая серия", " дн.");
 
-    fun score(person: JsonObject) = person.value(field) + unit
+    fun score(person: JsonObject) = person.value(field).let { if (it.isEmpty()) "ожидается синхронизация" else it + unit }
     fun place(person: JsonObject) = person.obj("rank").value(field)
 }
 
@@ -72,8 +72,11 @@ internal fun Leaderboard(controller: DiaryController, state: DiaryState, modifie
     }
     LaunchedEffect(state.account) { request() }
     val data = result
-    val people = remember(data, metric) {
+    val participants = remember(data) {
         (data?.get("participants") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+    }
+    val people = remember(participants, metric) {
+        participants.filter { metric.place(it).isNotEmpty() }
             .sortedWith(compareBy({ metric.place(it).toInt() }, { it.value("name").lowercase() }))
     }
     val me = people.firstOrNull { it.flag("me") }
@@ -114,7 +117,7 @@ internal fun Leaderboard(controller: DiaryController, state: DiaryState, modifie
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MaterialGlyph(DiarySymbol.EMOJI_EVENTS, 32.dp, accent)
                 Column(Modifier.weight(1f)) {
-                    Text("Участников: " + people.size, fontWeight = FontWeight.SemiBold)
+                    Text("Участников: " + participants.size, fontWeight = FontWeight.SemiBold)
                     Text("Ваше место: " + metric.place(me) + " · " + metric.score(me),
                         color = colors.muted, style = MaterialTheme.typography.bodySmall)
                 }
@@ -184,6 +187,10 @@ internal fun Leaderboard(controller: DiaryController, state: DiaryState, modifie
             val hint = me.obj("hints").value(metric.field)
             Text(hint, Modifier.fillMaxWidth().padding(vertical = 8.dp), color = colors.muted,
                 textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+            if (people.size < participants.size) {
+                Text("Результаты остальных участников появятся после синхронизации в новой версии.",
+                    color = colors.muted, style = MaterialTheme.typography.bodySmall)
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 DiaryAction("Изменить имя", icon = DiarySymbol.EDIT, enabled = !loading) { editing = true }
                 DiaryAction("Выйти из рейтинга", enabled = !loading) {
@@ -203,8 +210,8 @@ internal fun Leaderboard(controller: DiaryController, state: DiaryState, modifie
                 Text("За дни подряд · " + breakdown.value("streak") + " / 6")
                 Text("За карточки · " + breakdown.value("cards") + " / 4")
                 HorizontalDivider()
-                Text("Баллы за 7 дней · " + person.value("points"))
-                Text("Лучшая серия · " + Ranking.Streak.score(person))
+                Text(Ranking.Points.caption + " · " + person.value("points", "ожидается синхронизация"))
+                Text(Ranking.Streak.caption + " · " + Ranking.Streak.score(person))
             }
         }, confirmButton = { DiaryAction("Закрыть") { selectedPerson = null } })
     }

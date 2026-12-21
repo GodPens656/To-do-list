@@ -147,6 +147,10 @@ assert not (root / ".diary-key").exists()
         self.assertTrue(call("startup_preferences")["load_screen"])
         initial = call("snapshot")
         self.assertFalse(initial["cloud_configured"])
+        self.assertEqual(10, initial["settings"]["shared_refresh_minutes"])
+        for minutes in (1, 0, 30):
+            call("setting", name="shared_refresh_minutes", value=minutes)
+            self.assertEqual(minutes, call("snapshot")["settings"]["shared_refresh_minutes"])
         self.assertFalse(initial["upload_pending"])
         self.assertFalse(call("upload_status"))
         self.assertEqual("default", initial["groups"][0]["id"])
@@ -288,3 +292,10 @@ assert not (root / ".diary-key").exists()
         self.assertEqual(state["tasks"], retried["tasks"])
         self.assertEqual(state["repeat_tasks"], retried["repeat_tasks"])
         self.assertFalse(retried["postponed"])
+
+        saved = call("save", section="tasks", text="Other group", group="default", id=None, kept=[], added=[])
+        other = next(item for item in saved["tasks"] if item["group"] == "default")
+        for item in (other, daily):
+            call("toggle", id=item["id"], completed=True)
+        remaining = call("delete_tasks", group="work", status=True)["tasks"]
+        self.assertEqual({other["id"], generated["later"]["id"]}, {item["id"] for item in remaining})

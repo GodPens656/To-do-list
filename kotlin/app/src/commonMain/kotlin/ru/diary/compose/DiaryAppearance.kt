@@ -227,7 +227,9 @@ private fun Modifier.mobileGlassToolbar(palette: DiaryColors, radius: Int): Modi
     val shape = RoundedCornerShape(radius.dp)
     val dark = palette.dark
     val tint = lerp(palette.accent, if (dark) Color(0xff9fbbdf) else Color(0xff93adc9), .65f)
-    return shadow(7.dp, shape, clip = false).clip(shape).drawWithCache {
+    // Android's elevation shadow can show a rectangular cutout through light glass.
+    val panel = if (dark) shadow(7.dp, shape, clip = false) else this
+    return panel.clip(shape).drawWithCache {
         val crossAxis = if (size.width >= size.height) Offset(0f, size.height) else Offset(size.width, 0f)
         val glass = Brush.linearGradient(
             0f to lerp(palette.surface, tint, .26f).copy(alpha = if (dark) .65f else .68f),

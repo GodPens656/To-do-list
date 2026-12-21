@@ -113,14 +113,27 @@ class Diary:
     def _mark_upload_blocked(self):
         self.upload_blocked = True
 
-    def refresh(self, cloud=False):
+    def check_dropbox(self):
+        from Backend.dropbox_disk import DropboxDisk, DropboxDiskError
+
+        _require(self.cloud_configured, "Настройте подключение к Dropbox.")
+        try:
+            # Keep the interactive probe independent of the longer transfer timeouts.
+            with DropboxDisk(timeout=5, retries=0) as disk:
+                self.cloud.connect = disk.check_connection()
+        except DropboxDiskError as error:
+            self.cloud.connect = False
+            return {"connected": False, "message": str(error)}
+        return {"connected": self.cloud.connect}
+
+    def refresh(self, cloud=False, *, sync_shared=True):
         from Backend.dropbox_disk import DropboxDiskError
 
         if cloud and self.cloud_configured:
             self.cloud.connect = self.cloud.check_connect()
         if (cloud or not self.started) and self.cloud_configured and self.cloud.connect:
             try:
-                self.cloud.alg_for_start_app()
+                self.cloud.alg_for_start_app(sync_shared=sync_shared)
             except DropboxDiskError as error:
                 if cloud and not error.retryable:
                     raise
@@ -136,7 +149,7 @@ class Diary:
 
         self.extended.write_last_update_tasks()
         try:
-            self.refresh(cloud=self.cloud_configured)
+            self.refresh(cloud=self.cloud_configured, sync_shared=False)
         except (DropboxDiskError, ValueError):
             self.refresh()
 
@@ -440,6 +453,8 @@ class Diary:
             self.refresh()
         if self.locked:
             return self.snapshot()
+        if command == "check_dropbox":
+            return self.check_dropbox()
         if command == "tutorial_step":
             # Переход между подсказками не требует загрузки всех записей дневника.
             self.extended.redact_setting("tutorial_step", fields["step"])
@@ -450,6 +465,7 @@ class Diary:
         actions = {
             "snapshot": lambda: self.refresh(),
             "background_refresh": self.background_refresh,
+            "refresh_shared": lambda: self.cloud_configured and cloud.sync_shared_groups(),
             "sync": lambda: self.refresh(cloud=True),
             "save": lambda: self.save(**fields),
             "delete": lambda: self.delete(**fields),

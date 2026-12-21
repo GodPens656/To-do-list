@@ -105,7 +105,9 @@ def _path_error(error):
 class DropboxDisk:
     chunk_size = 8 * 1024 * 1024
 
-    def __init__(self):
+    def __init__(self, *, timeout=60, retries=2):
+        self._timeout = timeout
+        self._retries = retries
         self._client = None
         self._lock = threading.RLock()
 
@@ -119,7 +121,7 @@ class DropboxDisk:
                 oauth2_refresh_token=refresh or None,
                 app_key=values["DROPBOX_APP_KEY"] or None,
                 app_secret=values["DROPBOX_APP_SECRET"] or None,
-                timeout=60, max_retries_on_error=2, max_retries_on_rate_limit=2,
+                timeout=self._timeout, max_retries_on_error=self._retries, max_retries_on_rate_limit=self._retries,
             )
         return self._client
 

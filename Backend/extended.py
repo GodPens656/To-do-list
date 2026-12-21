@@ -355,6 +355,7 @@ class Backend2:
             "button_custom_color": "#5659F0",
             "notifications_enabled": "False" if self.web else "True",
             "notification_interval": "15",
+            "shared_refresh_minutes": "10",
             "notification_important_enabled": "False",
             "notification_deadline_enabled": "False",
             "notification_quiet_enabled": "False",
@@ -434,6 +435,7 @@ class Backend2:
             "button_custom_color",
             "notifications_enabled",
             "notification_interval",
+            "shared_refresh_minutes",
             "notification_important_enabled",
             "notification_deadline_enabled",
             "notification_quiet_enabled",
@@ -528,6 +530,10 @@ class Backend2:
     def _to_bool(self, value):
         return value == "True"
 
+    @staticmethod
+    def _normalize_shared_refresh(value):
+        return int(value) if str(value) in {"0", "1", "5", "10", "30", "60"} else 10
+
     def _normalize_notification_interval(self, value):
         try:
             interval = int(value)
@@ -613,6 +619,7 @@ class Backend2:
                 settings.get("notifications_enabled", "True")
             ),
             'notification_interval': self._normalize_notification_interval(settings.get("notification_interval", "15")),
+            'shared_refresh_minutes': self._normalize_shared_refresh(settings.get("shared_refresh_minutes")),
             'notification_important_enabled': False if self.web else self._to_bool(
                 settings.get("notification_important_enabled", "False")
             ),
@@ -670,6 +677,8 @@ class Backend2:
             status = False
         if setting == "notification_interval":
             status = self._normalize_notification_interval(status)
+        elif setting == "shared_refresh_minutes":
+            status = self._normalize_shared_refresh(status)
         elif setting == "theme_style":
             status = normalize_theme_style(status)
         elif setting == "theme_effect":

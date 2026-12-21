@@ -33,7 +33,7 @@ private val titles = mapOf(
     "notifications" to "Уведомления", "security" to "Безопасность", "account" to "Авторизация",
     "info" to "Примечания", "achievements" to "Достижения",
     "leaderboard" to "Таблица лидеров",
-    "groups" to "Группы", "group_new" to "Новая группа", "group_join" to "Подключить общую группу",
+    "groups" to "Группы", "group_new" to "Новая группа", "group_join" to "Подключиться к общей группе",
     "special" to "Особые дела", "schedules" to "Расписания",
 )
 
@@ -130,6 +130,12 @@ private fun GroupDisplaySettings(controller: DiaryController, group: Group) {
     SettingSwitch(if (notes) "Счётчик заметок" else "Счётчик выполненных дел", group.showCompletionCounter) { save("show_completion_counter", it) }
 }
 
+internal fun DiaryController.confirmTaskDeletion(label: String, group: Group?, completed: Boolean?) {
+    alert = Confirmation(label, group?.let { "Группа: ${it.name}" } ?: "Удалить выбранные дела?") {
+        perform("delete_tasks", "group" to group?.id, "status" to completed)
+    }
+}
+
 @Composable
 private fun ManageTasks(controller: DiaryController, state: DiaryState) {
     val group = controller.groupFor(state)
@@ -142,9 +148,7 @@ private fun ManageTasks(controller: DiaryController, state: DiaryState) {
     for ((label, completed) in listOf("Удалить все дела" to null, "Удалить все невыполненные дела" to false,
         "Удалить все выполненные дела" to true)) {
         DiaryAction(label) {
-            controller.alert = Confirmation(label, if (local) "Группа: ${group.name}" else "Удалить выбранные дела?") {
-                controller.perform("delete_tasks", "group" to group.id.takeIf { local }, "status" to completed)
-            }
+            controller.confirmTaskDeletion(label, group.takeIf { local }, completed)
         }
     }
     DiaryAction("Создать резервную копию", icon = DiarySymbol.BACKUP, enabled = state.account.isNotBlank()) {
@@ -439,12 +443,17 @@ private fun AccountSettings(controller: DiaryController, state: DiaryState) {
     LeaderboardLink(controller)
     CategoryExpansion("Общие группы", DiarySymbol.LINK, Modifier.tutorialTarget(Tip.Shared)) {
         val shared = state.groups.filter(Group::isShared)
+        Choice("Автообновление общих групп", state.settings.value("shared_refresh_minutes", "10"),
+            listOf("0" to "Выключено", "1" to "Каждую минуту", "5" to "Каждые 5 минут",
+                "10" to "Каждые 10 минут", "30" to "Каждые 30 минут", "60" to "Каждый час")) {
+            controller.settings("shared_refresh_minutes", it.toInt())
+        }
         if (shared.isEmpty()) Text("Вы пока не подключены к общим группам.")
         for (group in shared) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             MaterialGlyph(DiarySymbol.LINK, 20.dp)
             Text(group.sharedName.ifBlank { group.name })
         }
-        DiaryAction("Подключить общую группу", primary = true, enabled = state.cloudConfigured) { controller.open("group_join") }
+        DiaryAction("Подключиться к общей группе", primary = true, enabled = state.cloudConfigured) { controller.open("group_join") }
         Text("Подключайте общие группы дел и заметок по названию и паролю.", color = LocalDiaryColors.current.muted)
     }
     TutorialGroup(Tip.Profile) {
@@ -538,7 +547,7 @@ private fun GroupsSettings(controller: DiaryController, state: DiaryState, modif
                 MaterialGlyph(DiarySymbol.ADD, 18.dp, colors.onPrimary)
                 Text("Новая группа", color = colors.onPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             }
-            SymbolButton(DiarySymbol.LINK, "Подключить общую группу", size = 44.dp, radius = 22.dp,
+            SymbolButton(DiarySymbol.LINK, "Подключиться к общей группе", size = 44.dp, radius = 22.dp,
                 fill = Color.Transparent, enabled = state.cloudConfigured) { controller.open("group_join") }
         }
     }
@@ -609,7 +618,7 @@ private fun GroupForm(controller: DiaryController, join: Boolean) {
     if (join) DiaryField(password, { password = it }, "Пароль группы", password = true)
     else Choice("Тип", type, listOf("tasks" to "Дела", "notes" to "Заметки"), Modifier.tutorialTarget(Tip.GroupType)) { type = it }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        DiaryAction(if (join) "Подключить" else "Создать группу", primary = true,
+        DiaryAction(if (join) "Подключиться" else "Создать группу", primary = true,
             enabled = name.isNotBlank() && name.length <= 100 && (!join || password.isNotBlank())) {
             controller.work {
                 if (join) controller.update("group_join", "name" to name, "password" to password)

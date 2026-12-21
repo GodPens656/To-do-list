@@ -915,7 +915,7 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
                 save_all_sections(self.data_dir, empty_data(), force=True)
         self.upload(a, force=True)
 
-    def alg_for_start_app(self):
+    def alg_for_start_app(self, *, sync_shared=True):
         s = time.time()
         itog = {"Connect": self.connect, "Have account": bool()}
         if self.connect:
@@ -927,7 +927,8 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
                 print(e-s,'старт апп')
             else:
                 itog["Have account"] = False
-            self.sync_shared_groups()
+            if sync_shared:
+                self.sync_shared_groups()
         self._backup_checks_enabled = True
         with self._upload_cv:
             self._upload_cv.notify()

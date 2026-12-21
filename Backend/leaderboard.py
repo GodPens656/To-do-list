@@ -12,8 +12,8 @@ from .crypto import decrypt_bytes, encrypt_bytes, read_text, write_text
 
 BOARD = "/For_to-do/leaderboard.v1.json"
 PROFILE_ID = "leaderboard-id.json"
-CONSENT = ("Участники увидят ваше имя, число наград, баллы за последние 7 дней "
-           "и рекорд серии. Дела и заметки останутся личными. Выйти можно в любой момент.")
+CONSENT = ("Участники увидят ваше имя, число наград, баллы за всё время "
+           "и текущую серию. Дела и заметки останутся личными. Выйти можно в любой момент.")
 
 
 def display_name(value):
@@ -25,6 +25,7 @@ def display_name(value):
 
 def scores(data, today):
     summary = achievement_summary(data, today)
+    # Keep best and the weekly breakdown for older clients sharing this file.
     days = {}
     start = (today - timedelta(days=6)).isoformat()
     for entry in completion_history(data):
@@ -34,21 +35,27 @@ def scores(data, today):
     awards = {kind: sum(a["unlocked"] for a in summary["awards"] if a["kind"] == kind)
               for kind in ("tasks", "streak", "cards")}
     return {"awards": summary["unlocked_count"], "best": summary["best_streak"],
-            "breakdown": awards, "days": days}
+            "current_streak": summary["current_streak"],
+            "points": summary["points"], "breakdown": awards, "days": days}
 
 
 def participants(board, identity, today):
-    first = (today - timedelta(days=6)).isoformat()
+    yesterday = (today - timedelta(days=1)).isoformat()
     rows = []
     for key, record in board.items():
-        days = record["days"]
+        # Yesterday's streak lasts through today, even if the owner stays offline.
+        streak = record.get("current_streak")
+        if streak and max(record["days"], default="") < yesterday:
+            streak = 0
         rows.append({"name": record["name"], "me": key == identity,
-                     "awards": record["awards"], "best": record["best"],
+                     "awards": record["awards"], "current_streak": streak,
                      "breakdown": record["breakdown"],
-                     "points": sum(n for day, n in days.items() if first <= day <= today.isoformat())})
-    for metric in ("awards", "points", "best"):
+                     "points": record.get("points")})
+    for metric in ("awards", "points", "current_streak"):
         previous = None
-        for index, row in enumerate(sorted(rows, key=lambda p: -p[metric]), 1):
+        # Older versions may not have published a total or current streak yet.
+        ranked = [p for p in rows if p[metric] is not None]
+        for index, row in enumerate(sorted(ranked, key=lambda p: -p[metric]), 1):
             if row[metric] != previous:
                 place = index
                 previous = row[metric]
@@ -56,8 +63,9 @@ def participants(board, identity, today):
     mine = next(p for p in rows if p["me"])
     mine["hints"] = {}
     for metric, units in (("awards", ("награда", "награды", "наград")),
-                          ("points", ("балл", "балла", "баллов")), ("best", ("день", "дня", "дней"))):
-        ahead = [p for p in rows if p[metric] > mine[metric]]
+                          ("points", ("балл", "балла", "баллов")),
+                          ("current_streak", ("день", "дня", "дней"))):
+        ahead = [p for p in rows if p[metric] is not None and p[metric] > mine[metric]]
         if not ahead:
             hint = "Вы на первом месте!" if len(rows) > 1 else "Вы первый участник. Здесь появятся остальные."
         else:
@@ -140,7 +148,8 @@ class LeaderboardMixin:
                 isinstance(person, dict) and isinstance(person.get("name"), str)
                 and isinstance(person.get("breakdown"), dict) and isinstance(person.get("days"), dict)
                 and all(type(n) is int and n >= 0 for n in (
-                    person.get("awards"), person.get("best"), *person["days"].values(),
+                    person.get("awards"), person.get("best"), person.get("points", 0),
+                    person.get("current_streak", 0), *person["days"].values(),
                     *(person["breakdown"].get(k) for k in ("tasks", "streak", "cards"))))
                 for person in board.values()):
             raise ValueError("Не удалось прочитать таблицу лидеров.")

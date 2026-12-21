@@ -1,5 +1,6 @@
 import asyncio
 from datetime import date, timedelta
+from importlib.util import find_spec
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,14 +8,17 @@ from unittest.mock import Mock, patch
 
 import flet as ft
 
+from Backend.achievements import achievement_summary
 from Backend.cloud import Cloud
 from Backend.leaderboard import BOARD
 from Backend.webstorage import WebSessionStore
-from Frontend.leaderboard import LeaderboardView
-from test_daily_schedule import category
-from test_glass import walk_controls
-from test_shared_groups import MemoryDisk
-from test_ui_state import make_front
+from memory_disk import MemoryDisk
+
+if find_spec("Frontend"):
+    from Frontend.leaderboard import LeaderboardView
+    from test_daily_schedule import category
+    from test_glass import walk_controls
+    from test_ui_state import make_front
 
 
 class LeaderboardTests(unittest.TestCase):
@@ -40,7 +44,7 @@ class LeaderboardTests(unittest.TestCase):
                              for i, n in enumerate(offsets)],
         })
 
-    def test_opt_in_and_weekly_scores_across_guests(self):
+    def test_opt_in_and_lifetime_scores_across_guests(self):
         one, two = self.client(), self.client()
         self.complete(one, [0, 1, 2, 6, 7, 9])
         self.assertEqual(one.leaderboard()["participants"], [])
@@ -55,16 +59,84 @@ class LeaderboardTests(unittest.TestCase):
         joined = two.leaderboard("join", "Антон")
         self.assertEqual(len(joined["participants"]), 2)
         person, me = joined["participants"]
-        self.assertEqual((person["awards"], person["points"], person["best"]), (2, 40, 3))
+        self.assertEqual((person["awards"], person["points"], person["current_streak"]), (2, 60, 3))
         self.assertEqual(me["rank"]["awards"], 2)
         self.assertTrue(me["me"])
         self.assertFalse(person["me"])
         self.assertNotIn("private", str(self.disk.json(BOARD)).lower())
         self.today += timedelta(days=7)
-        self.assertEqual(two.leaderboard()["participants"][0]["points"], 0)
-        self.assertEqual(two.leaderboard()["participants"][1]["rank"]["points"], 1)
+        person, me = two.leaderboard()["participants"]
+        self.assertEqual(person["points"], 60)
+        self.assertEqual(me["rank"]["points"], 2)
+        self.assertIn("60 баллов", me["hints"]["points"])
         self.assertEqual(one.leaderboard("leave")["participants"], [])
         self.assertEqual(len(two.leaderboard()["participants"]), 1)
+
+    def test_points_and_current_streak_match_achievements(self):
+        client = self.client()
+        self.complete(client, [0] * 95 + [8, 9, 10] + [30] * 435)
+        summary = achievement_summary(client._shared_load(), self.today)
+        self.assertEqual((summary["points"], summary["current_streak"]), (5330, 1))
+        me, = client.leaderboard("join", "Саша")["participants"]
+        self.assertEqual(me["points"], summary["points"])
+        self.assertEqual(summary["best_streak"], 3)
+        self.assertEqual(me["current_streak"], summary["current_streak"])
+        self.assertEqual(sum(next(iter(self.disk.json(BOARD).values()))["days"].values()), 950)
+        self.complete(client, [])
+        client.leaderboard("sync")
+        self.assertEqual(next(iter(self.disk.json(BOARD).values()))["points"], 0)
+
+    def test_streak_rank_and_hint_follow_current_run_and_expire_while_offline(self):
+        first, second = self.client(), self.client()
+        self.complete(first, range(9))
+        self.complete(second, [0, *range(12, 24)])
+        first.leaderboard("join", "Анна")
+        other, me = second.leaderboard("join", "Саша")["participants"]
+        self.assertEqual(other["current_streak"], 9)
+        self.assertEqual(me["current_streak"], 1)
+        self.assertEqual(me["rank"]["current_streak"], 2)
+        self.assertIn("8 дней", me["hints"]["current_streak"])
+        self.today += timedelta(days=1)
+        other, me = second.leaderboard()["participants"]
+        self.assertEqual((other["current_streak"], me["current_streak"]), (9, 1))
+        self.today += timedelta(days=1)
+        other, me = second.leaderboard()["participants"]
+        self.assertEqual((other["current_streak"], me["current_streak"]), (0, 0))
+        self.assertEqual(other["rank"]["current_streak"], 1)
+        self.assertEqual(me["rank"]["current_streak"], 1)
+
+    def test_legacy_record_is_not_used_as_current_streak(self):
+        old, new = self.client(), self.client()
+        self.complete(old, [0, 10, 11, 12])
+        old.leaderboard("join", "Анна")
+        board = self.disk.json(BOARD)
+        del next(iter(board.values()))["current_streak"]
+        self.disk.put_json(BOARD, board)
+        other, me = new.leaderboard("join", "Саша")["participants"]
+        self.assertIsNone(other["current_streak"])
+        self.assertNotIn("current_streak", other["rank"])
+        self.assertEqual(me["rank"]["current_streak"], 1)
+        old.leaderboard()
+        other, me = new.leaderboard()["participants"]
+        self.assertEqual(other["current_streak"], 1)
+        self.assertEqual(me["rank"]["current_streak"], 2)
+
+    def test_legacy_weekly_points_are_unranked_until_owner_refreshes(self):
+        old, new = self.client(), self.client()
+        self.complete(old, [0, 1, 15])
+        old.leaderboard("join", "Анна")
+        board = self.disk.json(BOARD)
+        del next(iter(board.values()))["points"]
+        self.disk.put_json(BOARD, board)
+        other, me = new.leaderboard("join", "Саша")["participants"]
+        self.assertIsNone(other["points"])
+        self.assertNotIn("points", other["rank"])
+        self.assertEqual(other["rank"]["current_streak"], 1)
+        self.assertEqual(me["rank"]["points"], 1)
+        old.leaderboard()
+        other, me = new.leaderboard()["participants"]
+        self.assertEqual(other["points"], 30)
+        self.assertEqual(me["rank"]["points"], 2)
 
     def test_same_account_across_devices_and_no_rejoin_on_stale_sync(self):
         a, b = self.client("login_password"), self.client("login_password")
@@ -96,7 +168,7 @@ class LeaderboardTests(unittest.TestCase):
         second._download_snapshot("demo_test", 1)
         self.complete(second, [0, 1, 2])
         second.leaderboard("sync", expected_account="demo_test")
-        self.assertEqual(list(self.disk.json(BOARD).values())[0]["best"], 3)
+        self.assertEqual(list(self.disk.json(BOARD).values())[0]["current_streak"], 3)
         diary.dispatch("leaderboard", {"operation": "leave"})
         self.assertEqual(self.disk.json(BOARD), {})
 
@@ -125,6 +197,7 @@ class LeaderboardTests(unittest.TestCase):
             self.disk.fail = False
             self.assertEqual(client.leaderboard()["name"], "Вера")
 
+    @unittest.skipUnless(find_spec("Frontend"), "Legacy Flet UI is not installed")
     def test_web_enrollment_podium_and_exit(self):
         client = self.client()
         for other in ("Олег", "Соня", "Даша"):
@@ -148,6 +221,7 @@ class LeaderboardTests(unittest.TestCase):
         asyncio.run(view.load("leave"))
         self.assertIn(view.name, view.body.controls)
 
+    @unittest.skipUnless(find_spec("Frontend"), "Legacy Flet UI is not installed")
     def test_return_from_each_entry_point(self):
         for phone in (False, True):
             front = make_front(phone=phone)

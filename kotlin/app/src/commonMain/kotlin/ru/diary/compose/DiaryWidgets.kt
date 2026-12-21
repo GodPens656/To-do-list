@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -39,6 +40,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -164,22 +166,53 @@ internal fun DiaryOperationIndicator(
     }
 }
 
+internal const val UploadSuccessDurationMs = 1_200
+
 @Composable
 private fun UploadSuccessIndicator(modifier: Modifier, height: Dp?) {
     val motion = LocalDiaryMotion.current
-    val progress = remember(motion) { Animatable(if (motion) 0f else 1f) }
-    LaunchedEffect(progress) {
-        if (motion) progress.animateTo(1f, tween(240))
+    val success = LocalDiaryColors.current.success
+    val elapsed = remember(motion) { Animatable(if (motion) 0f else 800f) }
+    LaunchedEffect(elapsed) {
+        if (motion) elapsed.animateTo(UploadSuccessDurationMs.toFloat(), tween(UploadSuccessDurationMs, easing = LinearEasing))
     }
-    Box(modifier.then(cloudIndicatorSize(height)), contentAlignment = Alignment.Center) {
-        Box(Modifier.graphicsLayer {
-            alpha = progress.value
-            scaleX = .65f + .35f * progress.value
-            scaleY = scaleX
-        }) {
-            MaterialGlyph(DiarySymbol.CHECK, height?.times(.66f) ?: 20.dp, LocalDiaryColors.current.success)
+    Spacer(modifier.then(cloudIndicatorSize(height)).drawWithCache {
+        val radius = size.minDimension * .4f
+        val check = Path().apply {
+            moveTo(-.52f * radius, -.01f * radius)
+            lineTo(-.15f * radius, .36f * radius)
+            lineTo(.55f * radius, -.37f * radius)
         }
-    }
+        val measure = PathMeasure().apply { setPath(check, false) }
+        val segment = Path()
+        val stroke = Stroke(radius * .2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val ring = Stroke(radius * .07f)
+        onDrawBehind {
+            val ms = elapsed.value
+            fun phase(start: Int, duration: Int) =
+                FastOutSlowInEasing.transform(((ms - start) / duration).coerceIn(0f, 1f))
+            val enter = phase(0, 240)
+            val exit = phase(UploadSuccessDurationMs - 180, 180)
+            val opacity = enter * (1f - exit)
+            val scale = .65f + .42f * enter - .07f * phase(240, 200) - .1f * exit
+            val pulse = phase(200, 520)
+            if (pulse < 1f) {
+                drawCircle(success, radius * (.86f + .34f * pulse), alpha = .32f * opacity * (1f - pulse), style = ring)
+            }
+            withTransform({
+                translate(center.x, center.y)
+                scale(scale, scale, pivot = Offset.Zero)
+            }) {
+                drawCircle(success, radius, Offset.Zero, alpha = .16f * opacity)
+                val drawn = phase(105, 380)
+                if (drawn > 0f) {
+                    segment.reset()
+                    measure.getSegment(0f, measure.length * drawn, segment)
+                    drawPath(segment, success, alpha = opacity, style = stroke)
+                }
+            }
+        }
+    })
 }
 
 // The cloud outline spans 62.6 by 40.6 units with its stroke.

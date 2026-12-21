@@ -417,7 +417,7 @@ private fun scheduleLabel(event: JsonObject, day: LocalDate?, compact: Boolean =
         return "${format(start)}–${format(end)}"
     }
     if (event.value("kind") == "deadline" && event.value("date").isNotBlank()) {
-        return "До ${event.value("date").split('-').asReversed().joinToString(".")}"
+        return "На ${event.value("date").split('-').asReversed().joinToString(".")}"
     }
     return event.value("detail").ifBlank { eventKind(event.value("kind")) }
 }

@@ -40,6 +40,37 @@ $env:DIARY_DATA_DIR = "$env:TEMP\Diary-kotlin-test"
 Remove-Item Env:DIARY_DATA_DIR
 ```
 
+## Повторная сборка для телефона и ПК
+
+Из корня проекта в PowerShell выполните одну из команд. Для обеих платформ
+нужна подготовленная `.venv-kotlin` из раздела выше. Для Windows установите
+PyInstaller и Inno Setup 6, для Android — SDK, как описано ниже.
+
+```powershell
+# Обе платформы
+.\kotlin\build.ps1 -VersionCode 6
+
+# Только Android arm64-v8a
+.\kotlin\build.ps1 -Target Android -VersionCode 6
+
+# Только установщик Windows x64
+.\kotlin\build.ps1 -Target Windows
+```
+
+Скрипт копирует готовые файлы в новую папку
+`artifacts\diary-compose-<версия>\<дата-время>\` и выводит полные пути.
+При наличии зависимостей в кэше Gradle можно добавить `-Offline`.
+Для нестандартных путей задайте `ANDROID_HOME` и `INNO_SETUP_COMPILER`.
+
+Версию приложения задаёт `APP_VERSION` в `Backend/version.py`. Для сборки
+4.0.0 использован код Android 5. Для следующего обновления используйте 6
+и увеличивайте код с каждым последующим обновлением. Скрипт собирает
+отладочный APK с локальным ключом. Для установки поверх него сохраните
+тот же ключ. Для публикации используйте инструкцию по релизной подписи ниже.
+
+Скрипт исключает `secret.py` из обеих сборок. При чистой установке
+настройте Dropbox в приложении, если нужна синхронизация.
+
 ## Сборка EXE-установщика для Windows
 
 Установите [Inno Setup 6.6 или новее в линейке 6.x](https://jrsoftware.org/isdl.php).

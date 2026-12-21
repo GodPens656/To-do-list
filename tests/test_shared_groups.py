@@ -1,86 +1,18 @@
 import asyncio
-import io
-import json
 import tempfile
 import threading
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import flet as ft
 
 from Backend.cloud import Cloud
 from Backend.core import Backend
-from Backend.crypto import decrypt_bytes, encrypt_bytes
 from Backend.shared_groups import SHARED_ROOT
 from Backend.storage import empty_data, save_all_sections
 from Backend.webstorage import WebSessionStore
-from test_ui_state import make_front
-
-
-class MemoryDisk:
-    """Dropbox-like case-insensitive storage with conditional revision writes."""
-
-    def __init__(self):
-        self.files = {}
-        self.folders = set()
-        self.revision = 0
-        self.fail = False
-        self.before_upload = None
-        self.after_download = None
-
-    def mkdir(self, path):
-        key = path.casefold()
-        if key in self.folders:
-            raise FileExistsError()
-        self.folders.add(key)
-
-    def exists(self, path):
-        return path.casefold() in self.files or path.casefold() in self.folders
-
-    def listdir(self, path):
-        prefix = path.casefold().rstrip('/') + '/'
-        return [SimpleNamespace(name=name[len(prefix):], type='file')
-                for name in self.files if name.startswith(prefix) and '/' not in name[len(prefix):]]
-
-    def upload(self, source, path, overwrite=False, revision=None):
-        if self.fail:
-            raise TimeoutError("private path")
-        if self.before_upload:
-            callback, self.before_upload = self.before_upload, None
-            callback(path)
-        key = path.casefold()
-        if revision is not None:
-            if key not in self.files or self.files[key][1] != revision:
-                raise FileExistsError()
-        elif not overwrite and key in self.files:
-            raise FileExistsError()
-        self.revision += 1
-        payload = source.read() if hasattr(source, "read") else Path(source).read_bytes()
-        self.files[key] = (payload, str(self.revision))
-
-    def download(self, path, destination):
-        if self.fail:
-            raise TimeoutError("private path")
-        try:
-            payload, revision = self.files[path.casefold()]
-        except KeyError:
-            raise FileNotFoundError() from None
-        destination.write(payload)
-        if self.after_download:
-            callback, self.after_download = self.after_download, None
-            callback(path)
-        return SimpleNamespace(rev=revision)
-
-    def tasks(self, folder="Команда_пароль"):
-        return self.json(f"{SHARED_ROOT}/{folder}/tasks.json")
-
-    def json(self, path):
-        return json.loads(decrypt_bytes(self.files[path.casefold()][0]))
-
-    def put_json(self, path, value):
-        self.upload(io.BytesIO(encrypt_bytes(json.dumps(value).encode("utf-8"))), path, overwrite=True)
+from memory_disk import MemoryDisk
 
 
 class SharedGroupTests(unittest.TestCase):
@@ -314,6 +246,8 @@ class SharedGroupTests(unittest.TestCase):
         member, cloud, _ = self.share_and_join()
         self.owner.redact_taskB(self.task_id, "С другого устройства")
         self.cloud.sync_shared_groups()
+        cloud.alg_for_start_app(sync_shared=False)
+        self.assertEqual(member.get_task(self.task_id)["name"], "Первое дело")
         cloud.alg_for_start_app()
         self.assertEqual(member.get_task(self.task_id)["name"], "С другого устройства")
 
@@ -323,8 +257,13 @@ class NativeSharedGroupTests(SharedGroupTests):
 
 
 class SharedGroupUITests(unittest.TestCase):
+    @staticmethod
+    def make_front(**kwargs):
+        from test_ui_state import make_front
+        return make_front(**kwargs)
+
     def test_menu_supports_tasks_and_notes_and_shows_membership_icon(self):
-        front = make_front()
+        front = self.make_front()
         front._update_control = Mock()
         front._open_share_group_dialog = Mock()
         group = front.back.create_group("Команда")
@@ -353,7 +292,7 @@ class SharedGroupUITests(unittest.TestCase):
                 self.assertIsNone(button.on_click)
 
     def test_password_form_handles_errors_and_success_without_exposing_password(self):
-        front = make_front()
+        front = self.make_front()
         front._update_control = Mock()
         front.open_modified_dialog = Mock()
         front._finish_group_edit = Mock()
@@ -381,7 +320,7 @@ class SharedGroupUITests(unittest.TestCase):
     def test_share_dialog_copies_exact_group_name_and_handles_clipboard_failure(self):
         for phone in (False, True):
             with self.subTest(phone=phone):
-                front = make_front(phone=phone)
+                front = self.make_front(phone=phone)
                 front._update_control = Mock()
                 front.page.services = []
                 front.open_modified_dialog = Mock()
@@ -403,7 +342,7 @@ class SharedGroupUITests(unittest.TestCase):
                     self.assertEqual(len(front.page.services), 1)
 
     def test_authorization_tile_lists_memberships_and_updates_after_join(self):
-        front = make_front()
+        front = self.make_front()
         front.back.connect_shared_group = Mock(side_effect=ValueError("Группа не найдена"))
         tile = front.utils.build_shared_groups_tile(front.page)
         self.assertIsInstance(tile, ft.ExpansionTile)

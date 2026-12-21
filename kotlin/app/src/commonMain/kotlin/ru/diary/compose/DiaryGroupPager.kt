@@ -1,35 +1,23 @@
 package ru.diary.compose
 
 import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -162,16 +150,9 @@ internal fun HomeEntryList(
     searched: Boolean, active: Boolean, padding: PaddingValues,
     list: LazyListState = rememberLazyListState(), empty: @Composable () -> Unit,
 ) {
-    val colors = LocalDiaryColors.current
     val motion = LocalDiaryMotion.current
-    val scope = rememberCoroutineScope()
-    val haptics = LocalHapticFeedback.current.takeIf { colors.mobile && motion }
     val section = if (group.type == "notes") "notes" else "tasks"
     val split = group.splitByDates && !data.filtered
-    val density = LocalDensity.current
-    var lifted by remember(group.id, active) { mutableStateOf<EntryDrag?>(null) }
-    var preview by remember(group, active, data) { mutableStateOf<EntryDrag?>(null) }
-    val visible = preview?.entries ?: data.visible
     var previousData by remember(group.id) { mutableStateOf(data, referentialEqualityPolicy()) }
 
     SideEffect {
@@ -189,105 +170,23 @@ internal fun HomeEntryList(
         }
     }
 
-    fun finish(save: Boolean) {
-        val drag = lifted?.takeUnless { it.released } ?: return
-        val ids = drag.release(save)
-        if (ids == null) {
-            preview = null
-        } else {
-            // Keep the preview in place while the backend commits, including on slow devices.
-            controller.work {
-                try {
-                    controller.update("reorder", "section" to section,
-                        "group" to group.id.takeUnless { it == ALL_TASKS }, "ids" to ids)
-                } finally {
-                    if (preview === drag) preview = null
-                }
-            }
+    ReorderableCardList(controller, data.visible, Entry::id, section, Modifier.fillMaxSize(),
+        groupId = group.id.takeUnless { it == ALL_TASKS }, list = list, padding = padding,
+        active = active, searched = searched, orderKey = group to data,
+        canMove = { entry, other ->
+            data.order.compare(other, entry) == 0 && (!split || other.created == entry.created)
+        },
+        hasDivider = { index ->
+            split && index in 1 until data.visible.size &&
+                data.visible[index - 1].created != data.visible[index].created
+        },
+        empty = empty,
+    ) { index, entry ->
+        val memberGroup = groupsById[entry.group]
+        Box(if (active && index == 0) Modifier.tutorialTarget(Tip.Card) else Modifier) {
+            EntryCard(controller, entry, section, motion,
+                sourceGroup = memberGroup?.name?.takeIf { group.id == ALL_TASKS && memberGroup.id != "default" },
+                showCreatedDate = if (group.id == ALL_TASKS) memberGroup?.showCreatedDate ?: true else group.showCreatedDate)
         }
-        scope.launch {
-            if (motion) animate(1f, 0f, animationSpec = spring(dampingRatio = .8f, stiffness = 520f)) { value, _ ->
-                drag.remaining = value
-            }
-            if (lifted === drag) lifted = null
-        }
-    }
-
-    val current = lifted
-    if (current != null && !current.released) {
-        LaunchedEffect(current, density) {
-            with(density) { current.autoScroll(56.dp.toPx(), 720.dp.toPx()) }
-        }
-    }
-
-    // Listen on the viewport so replacing or recycling a row cannot interrupt the gesture.
-    val gestures = if (!active || data.visible.size < 2) Modifier else Modifier.pointerInput(data, group, motion) {
-        detectDragGesturesAfterLongPress(
-            onDragStart = start@{ point ->
-                if (preview != null) return@start
-                val layout = list.layoutInfo
-                val y = point.y - layout.beforeContentPadding
-                val row = layout.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }
-                    ?: return@start
-                if (data.visible.getOrNull(row.index)?.id != row.key) return@start
-                val dividerHeight = 8.dp.roundToPx() * 2 + 1.dp.roundToPx()
-                val divider = if (data.visible.hasDateDivider(row.index, split)) dividerHeight else 0
-                val grab = y - row.offset - divider
-                if (grab < 0f) return@start
-                val drag = EntryDrag(list, data, split, dividerHeight, row.index, grab, row.size - divider, haptics)
-                if (drag.start(point.y)) {
-                    lifted = drag
-                    preview = drag
-                }
-            },
-            onDragEnd = { finish(true) },
-            onDragCancel = { finish(false) },
-        ) { change, _ ->
-            val drag = lifted?.takeUnless { it.released } ?: return@detectDragGesturesAfterLongPress
-            change.consume()
-            drag.move(change.position.y)
-        }
-    }
-
-    // Draw the lifted card above the viewport. Its lazy row may be recycled at a scroll edge.
-    val layer = if (current != null) rememberGraphicsLayer() else null
-    val lift by animateFloatAsState(
-        if (current != null && !current.released && motion) 1f else 0f,
-        if (motion) tween(150) else snap(), label = "Подъём карточки",
-    )
-    val overlay = if (current == null || layer == null) Modifier else Modifier.clipToBounds().drawWithContent {
-        drawContent()
-        layer.translationX = padding.calculateLeftPadding(layoutDirection).toPx()
-        layer.translationY = current.top()
-        layer.scaleX = 1f + .03f * lift
-        layer.scaleY = layer.scaleX
-        layer.alpha = 1f - .08f * lift
-        layer.shadowElevation = 10.dp.toPx() * lift
-        drawLayer(layer)
-    }
-    LazyColumn(Modifier.fillMaxSize().then(gestures).then(overlay), state = list, contentPadding = padding,
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        itemsIndexed(visible, key = { _, entry -> entry.id }) { index, entry ->
-            val drag = current?.takeIf { it.id == entry.id }
-            val placement = if (motion && drag == null && (!searched || current != null)) Modifier.animateItem(
-                fadeInSpec = null, fadeOutSpec = null, placementSpec = tween(200, easing = LinearOutSlowInEasing),
-            ) else Modifier
-            Column(placement) {
-                if (visible.hasDateDivider(index, split)) {
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp), thickness = 1.dp, color = colors.softBorder)
-                }
-                val memberGroup = groupsById[entry.group]
-                val capture = if (drag == null || layer == null) Modifier else Modifier.drawWithContent {
-                    layer.record { this@drawWithContent.drawContent() }
-                    layer.setRoundRectOutline(cornerRadius = 16.dp.toPx())
-                }
-                Box(if (active && index == 0) capture.tutorialTarget(Tip.Card) else capture) {
-                    EntryCard(controller, entry, section, motion,
-                        sourceGroup = memberGroup?.name?.takeIf { group.id == ALL_TASKS && memberGroup.id != "default" },
-                        showCreatedDate = if (group.id == ALL_TASKS) memberGroup?.showCreatedDate ?: true else group.showCreatedDate)
-                }
-            }
-        }
-        if (data.visible.isEmpty()) item { empty() }
     }
 }

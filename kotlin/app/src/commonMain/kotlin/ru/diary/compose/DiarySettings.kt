@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,7 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -479,62 +477,42 @@ private fun GroupsSettings(controller: DiaryController, state: DiaryState, modif
     val groups = state.visibleGroups()
     val colors = LocalDiaryColors.current
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
-    var ordering by rememberSaveable { mutableStateOf(false) }
     val tasksByGroup = remember(state.tasks) { state.tasks.groupBy(Entry::group) }
-    fun move(group: Group, steps: Int) {
-        val ids = reordered(groups.map(Group::id), group.id, steps) ?: return
-        controller.perform("reorder", "section" to "groups", "group" to null, "ids" to ids)
-    }
     Column(modifier.fillMaxWidth().diaryPanel(16).padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (groups.size > 1) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Групп: ${groups.size}", Modifier.weight(1f).padding(start = 6.dp), color = colors.muted)
-            DiaryAction(if (ordering) "Готово" else "Порядок", icon = if (ordering) DiarySymbol.CHECK else DiarySymbol.TUNE) {
-                expanded = null
-                ordering = !ordering
-            }
+        if (groups.size > 1) {
+            Text("Групп: ${groups.size} · Удерживайте и перетаскивайте",
+                Modifier.padding(start = 6.dp), color = colors.muted, style = MaterialTheme.typography.bodySmall)
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (groups.isEmpty()) item {
+        ReorderableCardList(controller, groups, Group::id, "groups", Modifier.weight(1f).fillMaxWidth(),
+            empty = {
                 Text("Создайте группу дел или заметок либо подключите общую группу.", Modifier.padding(12.dp), color = colors.muted)
-            }
-            items(groups, key = Group::id) { group ->
-                val tasks = tasksByGroup[group.id].orEmpty()
-                val detail = if (group.type == "notes") "Заметок: ${state.notes[group.id].orEmpty().size}"
-                    else if (tasks.isEmpty()) "Пока нет дел" else "Выполнено ${tasks.count(Entry::status)} из ${tasks.size}"
-                val open = expanded == group.id
-                val drag = Modifier.pointerInput(groups) {
-                    var dy = 0f
-                    detectDragGesturesAfterLongPress(onDragStart = { dy = 0f }, onDragEnd = {
-                        move(group, dragSteps(dy, 74.dp.toPx(), 24.dp.toPx()))
-                    }) { change, amount -> change.consume(); dy += amount.y }
-                }
-                Column(Modifier.fillMaxWidth().diaryPanel(16)) {
-                    Row(Modifier.fillMaxWidth().then(drag)
-                        .clickable(enabled = !ordering && !(group.id == "default" && group.isShared), role = Role.Button) {
-                            expanded = if (open) null else group.id
-                        }.padding(horizontal = 10.dp, vertical = 8.dp).heightIn(min = 46.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.size(36.dp).background(colors.categoryBackground, RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center) {
-                            MaterialGlyph(if (group.type == "notes") DiarySymbol.NOTES else DiarySymbol.FOLDER_OPEN,
-                                21.dp, colors.categoryIcon)
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(group.name, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                            if (group.showCompletionCounter) Text(detail, color = colors.muted, style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (ordering && groups.size > 1) {
-                            SymbolButton(DiarySymbol.KEYBOARD_ARROW_UP, "Переместить выше", enabled = groups.first() != group) { move(group, -1) }
-                            SymbolButton(DiarySymbol.EXPAND_MORE, "Переместить ниже", enabled = groups.last() != group) { move(group, 1) }
-                        } else {
-                            if (group.isShared) MaterialGlyph(DiarySymbol.LINK, 18.dp, colors.muted)
-                            if (!group.isShared || group.id != "default") {
-                                MaterialGlyph(if (open) DiarySymbol.KEYBOARD_ARROW_UP else DiarySymbol.EXPAND_MORE, 22.dp, colors.muted)
-                            }
-                        }
+            },
+        ) { _, group ->
+            val tasks = tasksByGroup[group.id].orEmpty()
+            val detail = if (group.type == "notes") "Заметок: ${state.notes[group.id].orEmpty().size}"
+                else if (tasks.isEmpty()) "Пока нет дел" else "Выполнено ${tasks.count(Entry::status)} из ${tasks.size}"
+            val open = expanded == group.id
+            Column(Modifier.fillMaxWidth().diaryPanel(16)) {
+                Row(Modifier.fillMaxWidth()
+                    .clickable(enabled = !(group.id == "default" && group.isShared), role = Role.Button) {
+                        expanded = if (open) null else group.id
+                    }.padding(horizontal = 10.dp, vertical = 8.dp).heightIn(min = 46.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(36.dp).background(colors.categoryBackground, RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center) {
+                        MaterialGlyph(if (group.type == "notes") DiarySymbol.NOTES else DiarySymbol.FOLDER_OPEN,
+                            21.dp, colors.categoryIcon)
                     }
-                    AnimatedVisibility(open) { GroupQuickActions(controller, group) }
+                    Column(Modifier.weight(1f)) {
+                        Text(group.name, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                        if (group.showCompletionCounter) Text(detail, color = colors.muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (group.isShared) MaterialGlyph(DiarySymbol.LINK, 18.dp, colors.muted)
+                    if (!group.isShared || group.id != "default") {
+                        MaterialGlyph(if (open) DiarySymbol.KEYBOARD_ARROW_UP else DiarySymbol.EXPAND_MORE, 22.dp, colors.muted)
+                    }
                 }
+                AnimatedVisibility(open) { GroupQuickActions(controller, group) }
             }
         }
         Row(Modifier.align(Alignment.CenterHorizontally).tutorialTarget(Tip.GroupActions).diaryPanel(32, toolbar = true).padding(5.dp),

@@ -1,5 +1,6 @@
 import json
 import base64
+from datetime import datetime, timedelta
 import os
 from pathlib import Path
 import subprocess
@@ -203,9 +204,17 @@ assert not (root / ".diary-key").exists()
         call("file", operation="attachment", path=str(exported), section="notes", group=group["id"],
              id=note["id"], attachment=note["attachments"][0]["id"])
         self.assertEqual(attachment.read_bytes(), exported.read_bytes())
-        repeat = call("save", section="repeat_tasks", text="Repeat", repeat_type="week",
-                      repeat_value="1, 3", subtasks=[checked], **fields)["repeat_tasks"][0]
+        repeat_fields = dict(section="repeat_tasks", text="Repeat", repeat_type="week", repeat_value="1, 3",
+                             subtasks=[checked], info_type="execution_period", **fields)
+        period = dict(days=0, start="05:30", end="06:00")
+        repeat = call("save", repeat_execution=period, **repeat_fields)["repeat_tasks"][0]
         self.assertEqual(repeat["subtasks"], [step])
+        self.assertEqual(repeat["repeat_execution"], period)
+        self.assertEqual(repeat["execution_start"], "")
+        next_day_period = dict(days=1, start="06:00", end="06:30")
+        repeat = call("save", repeat_execution=next_day_period,
+                      **(repeat_fields | {"id": repeat["id"]}))["repeat_tasks"][0]
+        self.assertEqual(repeat["repeat_execution"], next_day_period)
         later = call("save", section="postponed", text="Later", planned="05-12-2080",
                      appearance_time="17:45", subtasks=[checked], **fields)["postponed"]
         self.assertEqual(later[0]["subtasks"], [checked])
@@ -265,6 +274,7 @@ assert not (root / ".diary-key").exists()
         schedules["repeat_tasks"].append({
             "id": "daily", "name": "Ежедневное дело", "group": "work", "last_date": "01-01-2000",
             "repeat_type": "day", "repeat_value": 1, "priority": "Важно", "reminder": True,
+            "info_type": "execution_period", "repeat_execution": repeat["repeat_execution"],
         })
         schedules["postponed"].append({
             "id": "later", "name": "Отложенное дело", "group": "work", "date": "01-01-2000",
@@ -281,6 +291,12 @@ assert not (root / ".diary-key").exists()
         self.assertEqual("Важно", daily["priority"])
         self.assertTrue(daily["reminder"])
         self.assertEqual(daily["created_date"], state["repeat_tasks"][0]["last_date"])
+        appearance = datetime.strptime(daily["created_date"], "%d-%m-%Y").date()
+        execution_date = appearance + timedelta(days=1)
+        self.assertEqual(daily["execution_start"], f"{execution_date}T06:00")
+        self.assertEqual(daily["execution_end"], f"{execution_date}T06:30")
+        events = call("calendar", start=str(execution_date), end=str(execution_date))["periods"]
+        self.assertEqual([daily["id"]], [event["task_id"] for event in events])
         self.assertFalse(state["postponed"])
         self.assertEqual(state["tasks"], call("background_refresh")["tasks"])
 

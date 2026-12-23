@@ -27,6 +27,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.daysUntil
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.*
@@ -73,17 +74,21 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
         is JsonPrimitive -> value.content
         else -> "1"
     }) }
+    var relativePeriod by remember(editor) {
+        mutableStateOf(repeating && (entry?.repeatExecution != null || entry?.starts.isNullOrBlank()))
+    }
+    var executionDays by remember(editor) { mutableStateOf((entry?.repeatExecution?.days ?: 0).toString()) }
     var startDate by remember(editor) {
         mutableStateOf(entry?.starts?.replace(' ', 'T')?.substringBefore('T')?.takeIf(String::isNotBlank)?.let {
             runCatching { LocalDate.parse(it).legacyText() }.getOrNull()
         } ?: editor.initialDate)
     }
     var startTime by remember(editor) {
-        mutableStateOf(entry?.starts?.drop(11)?.take(5)?.takeIf(String::isNotBlank)
+        mutableStateOf(entry?.repeatExecution?.start ?: entry?.starts?.drop(11)?.take(5)?.takeIf(String::isNotBlank)
             ?: editor.initialHour?.let { "${it.toString().padStart(2, '0')}:00" }.orEmpty())
     }
     var endTime by remember(editor) {
-        mutableStateOf(entry?.ends?.drop(11)?.take(5)?.takeIf(String::isNotBlank)
+        mutableStateOf(entry?.repeatExecution?.end ?: entry?.ends?.drop(11)?.take(5)?.takeIf(String::isNotBlank)
             ?: editor.initialHour?.let { "${((it + 1) % 24).toString().padStart(2, '0')}:00" }.orEmpty())
     }
     var infoOpen by remember(editor) { mutableStateOf(editor.initialDate.isNotBlank() || repeating && controller.tutorial != null) }
@@ -118,15 +123,26 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
     val close = { controller.editor = null }
     fun save() {
         if (controller.busy || text.isBlank() || length > 1000) return
-        val period = if (mode == "execution_period") legacyDate(startDate) else null
+        val hasPeriod = mode == "execution_period"
+        val appearance = if (hasPeriod && relativePeriod) today() else null
+        val offset = appearance?.let { date ->
+            executionDays.toIntOrNull()?.takeIf { it in 0..date.daysUntil(LocalDate(9999, 12, 31)) }
+        }
+        val period = when {
+            !hasPeriod -> null
+            appearance != null -> offset?.let { appearance.plus(it, DateTimeUnit.DAY) }
+            else -> legacyDate(startDate)
+        }
         val periodEnd = period?.let { date ->
             val savedEnd = entry?.ends?.takeIf { end ->
-                entry.starts.take(10) == date.toString() && end.drop(11).take(5) == endTime
+                !relativePeriod && entry.starts.take(10) == date.toString() && end.drop(11).take(5) == endTime
             }?.take(10)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             executionEndDate(date, startTime, endTime, savedEnd)
         }
         validation = when {
-            mode == "execution_period" && periodEnd == null ->
+            hasPeriod && relativePeriod && offset == null -> "Укажите число дней от появления дела (0 или больше)."
+            hasPeriod && relativePeriod && periodEnd == null -> "Укажите время начала и конца выполнения."
+            hasPeriod && periodEnd == null ->
                 "Выберите дату и укажите время начала и конца выполнения."
             mode == "deadline" && !repeating && legacyDate(deadline) == null -> "Выберите дедлайн."
             postponed && legacyDate(planned) == null -> "Выберите дату появления дела."
@@ -141,8 +157,9 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                 "priority" to if (mode == "priority") priority else "Неважно",
                 "reminder" to reminder, "collapse" to collapsed, "subtasks" to subtasks.toFields(),
                 "info_type" to mode, "deadline" to if (mode == "deadline" && !repeating) deadline else "",
-                "execution_start" to if (period != null) "${period}T$startTime" else "",
-                "execution_end" to if (periodEnd != null) "${periodEnd}T$endTime" else "",
+                "execution_start" to if (!relativePeriod && period != null) "${period}T$startTime" else "",
+                "execution_end" to if (!relativePeriod && periodEnd != null) "${periodEnd}T$endTime" else "",
+                "repeat_execution" to offset?.let { jsonObject("days" to it, "start" to startTime, "end" to endTime) },
                 "planned" to planned, "repeat_type" to repeatMode, "repeat_value" to repeatValue,
                 "appearance_time" to appearanceTime,
                 "deadline_days" to if (mode == "deadline") days else "",
@@ -263,7 +280,17 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                     priority = it
                 }
                 if (mode == "execution_period") {
-                    DiaryDate(startDate, { startDate = it }, "Дата выполнения")
+                    if (relativePeriod) {
+                        DiaryField(executionDays, { executionDays = it; validation = "" }, "Дней от появления дела", numeric = true)
+                        Text("0 — в день появления, 1 — на следующий день",
+                            style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                    } else {
+                        DiaryDate(startDate, { startDate = it }, "Дата выполнения")
+                        if (repeating) DiaryAction("Указать в днях от появления") {
+                            relativePeriod = true
+                            validation = ""
+                        }
+                    }
                     Text("Начало выполнения")
                     DiaryField(startTime, { startTime = formatClockInput(it, startTime); validation = "" }, "ЧЧ:ММ", numeric = true)
                     Text("Конец выполнения")

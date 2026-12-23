@@ -28,6 +28,9 @@ internal fun List<Subtask>.toFields() = map {
 }
 
 @Serializable
+internal data class RepeatExecution(val days: Int, val start: String, val end: String)
+
+@Serializable
 internal data class Entry(
     val id: String,
     val name: String = "",
@@ -42,6 +45,7 @@ internal data class Entry(
     @SerialName("appearance_time") val appearanceTime: String = "",
     @SerialName("execution_start") val starts: String = "",
     @SerialName("execution_end") val ends: String = "",
+    @SerialName("repeat_execution") val repeatExecution: RepeatExecution? = null,
     @SerialName("info_type") val infoType: String = "created_date",
     @SerialName("repeat_type") val repeatType: String = "day",
     @SerialName("repeat_value") val repeatValue: JsonElement = JsonPrimitive(1),

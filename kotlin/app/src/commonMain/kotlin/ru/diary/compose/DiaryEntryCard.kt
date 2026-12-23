@@ -260,6 +260,15 @@ internal fun TaskBadge(icon: DiarySymbol, label: String, color: Color) {
 
 @Composable
 private fun ExecutionBadge(entry: Entry) {
+    entry.repeatExecution?.let { period ->
+        val date = when (period.days) {
+            0 -> "В день появления"
+            1 -> "На следующий день"
+            else -> "Через ${period.days} дн. после появления"
+        }
+        TaskBadge(DiarySymbol.CALENDAR_MONTH, "$date · ${period.start}–${period.end}", LocalDiaryColors.current.muted)
+        return
+    }
     val start = remember(entry.starts) { runCatching { LocalDateTime.parse(entry.starts.replace(' ', 'T')) }.getOrNull() }
     val end = remember(entry.ends) { runCatching { LocalDateTime.parse(entry.ends.replace(' ', 'T')) }.getOrNull() }
     if (start == null || end == null) return

@@ -11,6 +11,7 @@ import zipfile
 from PIL import Image, UnidentifiedImageError
 from .core import Backend, local_now, local_today
 from .validation import normalize_subtasks, should_collapse_task, text_length_error
+from .execution_period import repeat_execution_bounds
 from .security import hash_password, verify_password
 from .schedule import build_schedule, normalize_weekdays
 from .cloud import Cloud
@@ -793,6 +794,7 @@ class Backend2:
             "info_type": metadata.get("info_type") or "created_date",
             "execution_start": metadata.get("execution_start") or "",
             "execution_end": metadata.get("execution_end") or "",
+            "repeat_execution": metadata.get("repeat_execution"),
             "attachments": deepcopy(metadata.get("attachments") or []),
             "subtasks": normalize_subtasks(metadata.get("subtasks"), reset=True),
         })
@@ -856,6 +858,12 @@ class Backend2:
         return data
 
     def _scheduled_task_metadata(self, item, today, kind, occurrence_date):
+        execution_start = item.get("execution_start") or ""
+        execution_end = item.get("execution_end") or ""
+        if kind == "repeat" and item.get("info_type") == "execution_period":
+            bounds = repeat_execution_bounds(item.get("repeat_execution"), today)
+            if bounds:
+                execution_start, execution_end = (value.isoformat(timespec="minutes") for value in bounds)
         return {
             "created_date": item.get("created_date") or today.strftime('%d-%m-%Y'),
             "collapse": bool(item.get("collapse", False)),
@@ -864,8 +872,8 @@ class Backend2:
             "deadline_days": item.get("deadline_days") or "",
             "priority": item.get("priority") or "Неважно",
             "info_type": item.get("info_type") or "created_date",
-            "execution_start": item.get("execution_start") or "",
-            "execution_end": item.get("execution_end") or "",
+            "execution_start": execution_start,
+            "execution_end": execution_end,
             "attachments": deepcopy(item.get("attachments") or []),
             "subtasks": normalize_subtasks(item.get("subtasks"), reset=kind == "repeat"),
             "schedule_origin": {"kind": kind, "date": occurrence_date, "template_id": item["id"]},
@@ -959,6 +967,7 @@ class Backend2:
                 "info_type": item.get("info_type") or "created_date",
                 "execution_start": item.get("execution_start") or "",
                 "execution_end": item.get("execution_end") or "",
+                "repeat_execution": deepcopy(item.get("repeat_execution")),
                 "attachments": deepcopy(item.get("attachments") or []),
                 "subtasks": deepcopy(item.get("subtasks") or []),
                 "disabled": bool(item.get("disabled", False)),

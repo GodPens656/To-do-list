@@ -279,7 +279,8 @@ class Diary:
         return attachments
 
     def save(self, section, group, id, text, kept, added, edits=None, **fields):
-        from Backend.execution_period import execution_period_bounds
+        from Backend.core import local_today
+        from Backend.execution_period import execution_period_bounds, repeat_execution_bounds
         from Backend.validation import text_length_error
 
         if not text.strip() or text_length_error(text):
@@ -298,6 +299,14 @@ class Diary:
             raise ValueError("Укажите начало и конец периода в формате ГГГГ-ММ-ДДTЧЧ:ММ. Конец должен быть позже начала.")
         metadata.update(deadline=deadline, attachments=attachments)
         if section == "repeat_tasks":
+            if "repeat_execution" in fields:
+                period = fields["repeat_execution"]
+                if period is not None:
+                    if (metadata.get("info_type") != "execution_period"
+                            or not repeat_execution_bounds(period, local_today())):
+                        raise ValueError("Укажите число дней от появления дела и время начала и конца выполнения.")
+                    metadata.update(execution_start="", execution_end="")
+                metadata["repeat_execution"] = period
             days = fields.get("deadline_days", "").strip()
             if days and (not days.isdecimal() or not 1 <= int(days) <= 3650):
                 raise ValueError("Введите число дней до дедлайна от 1 до 3650.")

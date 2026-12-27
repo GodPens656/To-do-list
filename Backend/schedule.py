@@ -119,6 +119,24 @@ def normalize_weekdays(value):
     return sorted(weekdays) or [1]
 
 
+def repeat_pauses(item):
+    """Keep earlier pauses so the calendar never projects skipped occurrences."""
+    periods = item.get("pauses")
+    if not isinstance(periods, list):
+        return
+    for period in periods:
+        if isinstance(period, dict):
+            start, end = parse_date(period.get("from")), parse_date(period.get("until"))
+            if start and end and start < end:
+                yield start, end
+
+
+def repeat_status(item, today):
+    until = next((end for start, end in repeat_pauses(item) if start <= today < end), None)
+    return {"disabled": bool(item.get("disabled") or until),
+            "paused_until": until.strftime("%d-%m-%Y") if until else ""}
+
+
 def repeat_dates(item, start, end, today):
     """Project a normalized rule, preserving the daily generator's cadence.
 
@@ -131,8 +149,12 @@ def repeat_dates(item, start, end, today):
         start = max(start, created)
     kind, value = item["repeat_type"], item["repeat_value"]
     weekdays = normalize_weekdays(value) if kind == "week" else []
+    pauses = list(repeat_pauses(item))
     if kind == "day":
         next_due = max(today, anchor + timedelta(days=value))
+        for paused, resume in pauses:
+            if paused <= next_due < resume:
+                next_due = resume
     current = start
     while current <= end:
         if kind == "week":
@@ -146,7 +168,7 @@ def repeat_dates(item, start, end, today):
             due = current >= base and (current - base).days % value == 0
             if current < today:
                 due = (current - anchor).days % value == 0
-        if due:
+        if due and not (pauses and any(paused <= current < resume for paused, resume in pauses)):
             yield current
         current += timedelta(days=1)
 

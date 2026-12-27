@@ -566,10 +566,10 @@ private fun GroupQuickActions(controller: DiaryController, group: Group) {
 private fun GroupAction(label: String, icon: DiarySymbol, modifier: Modifier, click: () -> Unit) {
     val colors = LocalDiaryColors.current
     Row(modifier.heightIn(min = 44.dp).background(colors.categoryBackground, RoundedCornerShape(13.dp))
-        .clickable(role = Role.Button, onClick = click).padding(horizontal = 4.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+        .clickable(role = Role.Button, onClick = click).padding(horizontal = 2.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically) {
-        if (!colors.mobile) MaterialGlyph(icon, 17.dp)
+        MaterialGlyph(icon, 17.dp)
         Text(label, fontWeight = FontWeight.Medium, fontSize = 13.sp)
     }
 }

@@ -1,6 +1,11 @@
 package ru.diary.compose
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
@@ -9,7 +14,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -44,7 +48,6 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -144,140 +147,126 @@ internal fun LoadingRing(
     )
 }
 
+internal enum class DiaryOperation(val description: String) {
+    Loading("Загрузка"),
+    Uploading("Синхронизация с Dropbox"),
+    Success("Синхронизация с Dropbox завершена"),
+    Offline("Синхронизация приостановлена. Нет связи с Dropbox"),
+}
+
 @Composable
 internal fun DiaryOperationIndicator(
-    uploading: Boolean,
+    operation: DiaryOperation?,
     modifier: Modifier = Modifier,
-    color: Color = LocalDiaryColors.current.primary,
-    uploadHeight: Dp? = null,
-    uploadSucceeded: Boolean = false,
+    size: Dp = 24.dp,
 ) {
-    val labelled = modifier.semantics {
-        contentDescription = when {
-            uploading -> "Синхронизация с Dropbox"
-            uploadSucceeded -> "Синхронизация с Dropbox завершена"
-            else -> "Загрузка"
+    val motion = LocalDiaryMotion.current
+    AnimatedContent(
+        targetState = operation,
+        modifier = modifier.clearAndSetSemantics {
+            if (operation != null) contentDescription = operation.description
+            if (operation == DiaryOperation.Uploading || operation == DiaryOperation.Loading) {
+                progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+            }
+        },
+        contentAlignment = Alignment.CenterEnd,
+        transitionSpec = {
+            if (motion) (fadeIn(tween(160)) togetherWith fadeOut(tween(160)))
+                .using(SizeTransform(clip = false) { _, _ -> tween(180) })
+            else (EnterTransition.None togetherWith ExitTransition.None).using(null)
+        },
+        label = "Состояние синхронизации",
+    ) { status ->
+        when (status) {
+            null -> Spacer(Modifier.size(0.dp))
+            DiaryOperation.Loading -> Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+                LoadingRing()
+            }
+            else -> SyncCloud(status, Modifier.size(size))
         }
-    }
-    when {
-        uploading -> CloudUploadIndicator(labelled, color, uploadHeight)
-        uploadSucceeded -> UploadSuccessIndicator(labelled, uploadHeight)
-        else -> LoadingRing(labelled, color = color)
     }
 }
 
 internal const val UploadSuccessDurationMs = 1_200
 
 @Composable
-private fun UploadSuccessIndicator(modifier: Modifier, height: Dp?) {
+private fun SyncCloud(status: DiaryOperation, modifier: Modifier) {
+    val colors = LocalDiaryColors.current
     val motion = LocalDiaryMotion.current
-    val success = LocalDiaryColors.current.success
-    val elapsed = remember(motion) { Animatable(if (motion) 0f else 800f) }
-    LaunchedEffect(elapsed) {
-        if (motion) elapsed.animateTo(UploadSuccessDurationMs.toFloat(), tween(UploadSuccessDurationMs, easing = LinearEasing))
+    val color = when (status) {
+        DiaryOperation.Success -> colors.success
+        DiaryOperation.Offline -> colors.warning
+        else -> colors.sync
     }
-    Spacer(modifier.then(cloudIndicatorSize(height)).drawWithCache {
-        val radius = size.minDimension * .4f
+    val wave = if (motion && status == DiaryOperation.Uploading) {
+        rememberInfiniteTransition(label = "Синхронизация с Dropbox").animateFloat(
+            initialValue = 0f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1_350, easing = LinearEasing)),
+            label = "Пульсация точек",
+        )
+    } else null
+    val elapsed = if (motion && status == DiaryOperation.Success) {
+        val time = remember { Animatable(0f) }
+        LaunchedEffect(time) {
+            time.animateTo(UploadSuccessDurationMs.toFloat(), tween(UploadSuccessDurationMs, easing = LinearEasing))
+        }
+        time
+    } else null
+
+    Spacer(modifier.drawWithCache {
+        val offline = status == DiaryOperation.Offline
+        val cloud = Path().apply {
+            moveTo(9f, 25.5f)
+            cubicTo(4.9f, 25.5f, 2f, 22.6f, 2f, 19f)
+            cubicTo(2f, 15.6f, 4.5f, 12.9f, 7.9f, 12.4f)
+            if (offline) moveTo(12f, 7.3f)
+            else cubicTo(8.5f, 10.1f, 10f, 8.3f, 12f, 7.3f)
+            cubicTo(17.6f, 4.4f, 24.2f, 8f, 24.9f, 14f)
+            cubicTo(30f, 14.6f, 31.6f, 20.4f, 28.5f, 23.5f)
+            if (offline) {
+                moveTo(20.8f, 25.5f)
+                lineTo(9f, 25.5f)
+                moveTo(4f, 4f)
+                lineTo(28f, 28f)
+            } else {
+                cubicTo(27.5f, 24.8f, 26f, 25.5f, 24.2f, 25.5f)
+                close()
+            }
+        }
+        val stroke = Stroke(2.1f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         val check = Path().apply {
-            moveTo(-.52f * radius, -.01f * radius)
-            lineTo(-.15f * radius, .36f * radius)
-            lineTo(.55f * radius, -.37f * radius)
+            moveTo(11.8f, 17.6f)
+            lineTo(14.9f, 20.7f)
+            lineTo(20.6f, 14.7f)
         }
         val measure = PathMeasure().apply { setPath(check, false) }
         val segment = Path()
-        val stroke = Stroke(radius * .2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val ring = Stroke(radius * .07f)
+        val checkStroke = Stroke(2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val factor = size.minDimension / 32f
         onDrawBehind {
-            val ms = elapsed.value
-            fun phase(start: Int, duration: Int) =
-                FastOutSlowInEasing.transform(((ms - start) / duration).coerceIn(0f, 1f))
-            val enter = phase(0, 240)
-            val exit = phase(UploadSuccessDurationMs - 180, 180)
-            val opacity = enter * (1f - exit)
-            val scale = .65f + .42f * enter - .07f * phase(240, 200) - .1f * exit
-            val pulse = phase(200, 520)
-            if (pulse < 1f) {
-                drawCircle(success, radius * (.86f + .34f * pulse), alpha = .32f * opacity * (1f - pulse), style = ring)
-            }
-            withTransform({
-                translate(center.x, center.y)
-                scale(scale, scale, pivot = Offset.Zero)
-            }) {
-                drawCircle(success, radius, Offset.Zero, alpha = .16f * opacity)
-                val drawn = phase(105, 380)
-                if (drawn > 0f) {
+            val ms = elapsed?.value ?: 800f
+            val opacity = ((UploadSuccessDurationMs - ms) / 180f).coerceIn(0f, 1f)
+            withTransform({ scale(factor, factor, pivot = Offset.Zero) }) {
+                if (!offline) drawPath(cloud, color, alpha = .08f * opacity)
+                drawPath(cloud, color, alpha = opacity, style = stroke)
+                if (status == DiaryOperation.Uploading) {
+                    repeat(3) { index ->
+                        val alpha = wave?.let {
+                            val phase = (it.value - index * .126f + 1f) % 1f
+                            val pulse = (1f - kotlin.math.abs(phase - .375f) / .375f).coerceAtLeast(0f)
+                            .36f + .64f * pulse * pulse * (3f - 2f * pulse)
+                        } ?: 1f
+                        drawCircle(color, 1.6f, Offset(11f + 5f * index, 18f), alpha = alpha)
+                    }
+                } else if (status == DiaryOperation.Success && ms > 105f) {
+                    val drawn = FastOutSlowInEasing.transform(((ms - 105f) / 380f).coerceIn(0f, 1f))
                     segment.reset()
                     measure.getSegment(0f, measure.length * drawn, segment)
-                    drawPath(segment, success, alpha = opacity, style = stroke)
+                    drawPath(segment, color, alpha = opacity, style = checkStroke)
                 }
             }
         }
     })
-}
-
-// The cloud outline spans 62.6 by 40.6 units with its stroke.
-private fun cloudIndicatorSize(height: Dp?): Modifier =
-    if (height == null) Modifier.size(24.dp) else Modifier.size(height * (62.6f / 40.6f), height)
-
-@Composable
-private fun CloudUploadIndicator(modifier: Modifier, color: Color, height: Dp?) {
-    val colors = LocalDiaryColors.current
-    val fill = if (LocalDiaryMotion.current) {
-        rememberInfiniteTransition(label = "Синхронизация с Dropbox").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(keyframes {
-                durationMillis = 1_750
-                0f at 120 using LinearEasing
-                1f at 1_450
-            }),
-            label = "Заполнение стрелки",
-        )
-    } else null
-
-    Spacer(modifier.then(cloudIndicatorSize(height)).semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }
-        .drawWithCache {
-            val cloud = Path().apply {
-                moveTo(16f, 50f)
-                cubicTo(8f, 50f, 3f, 44f, 3f, 37f)
-                cubicTo(3f, 30f, 9f, 24f, 16f, 24f)
-                cubicTo(19f, 17f, 25f, 13f, 32f, 13f)
-                cubicTo(41f, 13f, 48f, 19f, 50f, 27f)
-                cubicTo(57f, 27f, 62f, 32f, 62f, 39f)
-                cubicTo(62f, 45f, 57f, 50f, 51f, 50f)
-                close()
-            }
-            val arrow = Path().apply {
-                moveTo(32f, 43f)
-                lineTo(32f, 28.5f)
-                moveTo(24f, 36.5f)
-                lineTo(32f, 28.5f)
-                lineTo(40f, 36.5f)
-            }
-            val cloudStroke = Stroke(3.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            val arrowStroke = Stroke(4.3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            val cloudBounds = cloud.getBounds().inflate(cloudStroke.width / 2f)
-            val arrowBounds = arrow.getBounds().inflate(arrowStroke.width / 2f)
-            val iconScale = minOf(size.width / cloudBounds.width, size.height / cloudBounds.height)
-            val iconOffset = Offset(size.width / 2f, size.height / 2f) - cloudBounds.center * iconScale
-
-            onDrawBehind {
-                withTransform({
-                    translate(iconOffset.x, iconOffset.y)
-                    scale(iconScale, iconScale, pivot = Offset.Zero)
-                }) {
-                    drawPath(cloud, colors.muted, style = cloudStroke)
-                    drawPath(arrow, colors.text.copy(alpha = .38f), style = arrowStroke)
-                    val progress = fill?.value ?: 1f
-                    if (progress > 0f) {
-                        val fillTop = arrowBounds.bottom - progress * arrowBounds.height
-                        clipRect(top = fillTop, right = cloudBounds.right, bottom = cloudBounds.bottom) {
-                            drawPath(arrow, color, style = arrowStroke)
-                        }
-                    }
-                }
-            }
-        })
 }
 
 @Composable

@@ -15,6 +15,9 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,6 +32,8 @@ class ReminderReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 AndroidReminders.receive(context.applicationContext, intent.action)
+            } catch (error: RuntimeException) {
+                Log.w(AndroidReminders.CHANNEL, "Failed to process reminder alarm", error)
             } finally {
                 pending.finish()
             }
@@ -40,6 +45,7 @@ internal object AndroidReminders {
     private const val ACTION = "ru.diary.compose.REMIND"
     const val CHANNEL = "diary-reminders"
     private val lock = Mutex()
+    private val deadline = MutableStateFlow<Instant?>(null)
     private fun store(context: Context) = context.getSharedPreferences(CHANNEL, Context.MODE_PRIVATE)
     private fun pending(context: Context) = PendingIntent.getBroadcast(context, 0,
         Intent(context, ReminderReceiver::class.java).setAction(ACTION), PendingIntent.FLAG_IMMUTABLE)
@@ -50,37 +56,50 @@ internal object AndroidReminders {
 
     suspend fun apply(context: Context, plan: ReminderPlan) = withContext(Dispatchers.IO + NonCancellable) {
         lock.withLock {
-            update(context, plan, reset = !plan.sameSchedule(load(context)), savePlan = true)
+            update(context, plan, savePlan = true)
         }
     }
 
     suspend fun receive(context: Context, action: String?) = lock.withLock {
         val plan = load(context) ?: return@withLock
-        val clockChanged = action == Intent.ACTION_TIME_CHANGED || action == Intent.ACTION_TIMEZONE_CHANGED
-        update(context, plan, reset = clockChanged, restoreJob = action != ACTION)
+        update(context, plan, restoreJob = action != ACTION)
+    }
+
+    // While visible, don't wait for an inexact alarm. On returning from sleep the
+    // same deadline is checked immediately, even if Android delayed the broadcast.
+    suspend fun watch(context: Context) {
+        deadline.collectLatest { target ->
+            if (target == null) return@collectLatest
+            while (target > Clock.System.now()) delay(target - Clock.System.now())
+            recover(context)
+        }
     }
 
     suspend fun recover(context: Context) = lock.withLock {
-        val next = store(context).getLong("next", 0)
-        if (next > Clock.System.now().toEpochMilliseconds()) return@withLock
+        // A stored future deadline doesn't guarantee the OS still has the alarm.
         val plan = load(context) ?: return@withLock
         update(context, plan)
     }
 
-    private fun update(context: Context, plan: ReminderPlan, reset: Boolean = false,
-                       savePlan: Boolean = false, restoreJob: Boolean = savePlan) {
+    private fun update(context: Context, plan: ReminderPlan, savePlan: Boolean = false, restoreJob: Boolean = savePlan) {
         val prefs = store(context)
+        val previousPlan = if (savePlan) load(context) else plan
         val now = Clock.System.now()
         val zone = TimeZone.currentSystemDefault()
-        val previous = prefs.getLong("next", 0).takeIf { !reset && it > 0 }?.let(Instant::fromEpochMilliseconds)
-        val result = plan.resumeSchedule(now, zone, previous)
+        val previous = prefs.getLong("next", 0).takeIf { it > 0 }?.let(Instant::fromEpochMilliseconds)
+        val result = plan.resumeSchedule(now, zone, previous, previousPlan)
         val edit = prefs.edit().putLong("next", result.next?.toEpochMilliseconds() ?: 0)
         if (savePlan) edit.putString("plan", diaryJson.encodeToString(plan))
-        edit.commit()
+        if (!edit.commit()) Log.w(CHANNEL, "Could not persist reminder schedule")
 
         // Arm the next reminder before posting, even if the notification channel is blocked.
+        deadline.value = result.next
         if (restoreJob) ReminderRecoveryService.configure(context, plan.interval.takeIf { result.next != null })
-        schedule(context, result.next)
+        try {
+            schedule(context, result.next)
+        } catch (error: RuntimeException) {
+            Log.w(CHANNEL, "Alarm unavailable, relying on the recovery job", error)
+        }
         if (result.deliver) notify(context, plan.messages(now, zone))
     }
 
@@ -100,14 +119,10 @@ internal object AndroidReminders {
                 // The user can revoke exact-alarm access between the check and the scheduling call.
             }
         }
-        try {
-            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, milliseconds, pending)
-        } catch (error: SecurityException) {
-            Log.w(CHANNEL, "Alarm unavailable, relying on the recovery job", error)
-        }
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, milliseconds, pending)
     }
 
-    fun notify(context: Context, messages: List<String>) {
+    fun notify(context: Context, messages: List<String>, test: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED) return
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -119,7 +134,11 @@ internal object AndroidReminders {
                 .setSmallIcon(R.drawable.ic_reminder_check).setContentTitle("To-do")
                 .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(launch).setAutoCancel(true).build()
-            manager.notify(index, notification)
+            try {
+                manager.notify(if (test) -1 else index, notification)
+            } catch (error: RuntimeException) {
+                Log.w(CHANNEL, "Could not post reminder", error)
+            }
         }
     }
 }

@@ -517,6 +517,17 @@ class DiaryScreenTest {
                 render(260, height, "narrow-phone-home-upload") {
                     DiaryTheme(state, true) { DiaryBackdrop(state.settings) { HomePage(syncing, state) } }
                 }
+                render(width, height, "phone-home-upload") {
+                    DiaryTheme(state, true) { DiaryBackdrop(state.settings) { HomePage(syncing, state) } }
+                }
+                val offline = DiaryController(PreviewPlatform(true) {
+                    """{"data":{"cloud_configured":true,"cloud_connected":false}}"""
+                }, this)
+                offline.update()
+                offline.dismissOfflineDialog()
+                render(width, height, "phone-home-offline") {
+                    DiaryTheme(state, true) { DiaryBackdrop(state.settings) { HomePage(offline, state) } }
+                }
             }
             val editor = render(width, height, "$prefix-editor") {
                 DiaryTheme(state, phone) { DiaryBackdrop(state.settings) { EditEntryScreen(controller, state, EditorData("tasks", "default")) } }
@@ -1047,11 +1058,13 @@ class DiaryScreenTest {
 
         controller.update()
         assertFalse(controller.showOfflineDialog)
+        assertNull(controller.operation)
 
         configured = true
         controller.update()
         assertTrue(controller.showOfflineDialog)
         controller.dismissOfflineDialog()
+        assertEquals(DiaryOperation.Offline, controller.operation)
         controller.refreshInBackground()
         assertFalse(controller.showOfflineDialog)
         controller.update("sync")
@@ -1133,12 +1146,39 @@ class DiaryScreenTest {
     }
 
     @Test
+    fun syncCloudStaysInsideTheSearchFieldWhileEditing() = runBlocking {
+        val state = fixture(true)
+        val controller = DiaryController(PreviewPlatform(true) { """{"data":{"upload_pending":true}}""" }, this)
+        controller.update()
+        val scene = ImageComposeScene(320, 680, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(state, true) { DiaryBackdrop(state.settings) { HomePage(controller, state) } }
+        }
+        try {
+            val frame = animationFrames(scene)
+            val before = frame(250)
+            scene.mouse(PointerEventType.Press, 82f, 160f)
+            scene.mouse(PointerEventType.Release, 82f, 160f)
+            val editing = frame(550)
+            System.getenv("DIARY_RENDER_DIR")?.let { output ->
+                ImageIO.write(editing, "png", File(output).apply { mkdirs() }.resolve("search-sync.png"))
+            }
+            fun cloudPixels(image: BufferedImage, x: Int) =
+                image.getRGB(x, 145, 28, 28, null, 0, 28).count { Color(it).blue - Color(it).red > .35f }
+            assertTrue(cloudPixels(before, 209) > 20)
+            assertTrue(cloudPixels(editing, 153) > 20)
+            assertEquals(0, cloudPixels(editing, 209))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
     fun uploadCheckDrawsThenFadesAndRespectsReducedMotion() {
         var motion by mutableStateOf(true)
-        val scene = ImageComposeScene(224, 144, density = Density(3f), coroutineContext = Dispatchers.Unconfined) {
+        val scene = ImageComposeScene(144, 144, density = Density(6f), coroutineContext = Dispatchers.Unconfined) {
             CompositionLocalProvider(LocalDiaryMotion provides motion) {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    DiaryOperationIndicator(uploading = false, uploadSucceeded = true, uploadHeight = 48.dp)
+                    DiaryOperationIndicator(DiaryOperation.Success)
                 }
             }
         }
@@ -1148,7 +1188,8 @@ class DiaryScreenTest {
             System.getenv("DIARY_RENDER_DIR")?.let { output ->
                 ImageIO.write(image, "png", File(output).apply { mkdirs() }.resolve("sync-$ms.png"))
             }
-            return image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+            // Count the check independently from the cloud outline.
+            return image.getRGB(45, 57, 54, 43, null, 0, 54)
                 .count { Color(it).green > .5f }
         }
         try {
@@ -1166,45 +1207,69 @@ class DiaryScreenTest {
     }
 
     @Test
-    fun uploadArrowFillsFromBottomAndRestartsWithTheCloudInPlace() {
-        val scene = ImageComposeScene(224, 144, density = Density(3f), coroutineContext = Dispatchers.Unconfined) {
-            Box(Modifier.fillMaxSize().background(Color.Black)) {
-                DiaryOperationIndicator(uploading = true, color = Color.Cyan, uploadHeight = 48.dp)
+    fun syncDotsPulseInsideTheCloudAndStopWhenOfflineOrMotionIsDisabled() {
+        var motion by mutableStateOf(true)
+        var operation by mutableStateOf(DiaryOperation.Uploading)
+        val scene = ImageComposeScene(120, 120, density = Density(5f), coroutineContext = Dispatchers.Unconfined) {
+            CompositionLocalProvider(LocalDiaryMotion provides motion) {
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    DiaryOperationIndicator(operation)
+                }
             }
         }
         val frame = animationFrames(scene)
-        fun coloredRows(image: BufferedImage) = (0 until image.height).filter { row ->
-            (0 until image.width).any { column ->
-                val color = Color(image.getRGB(column, row))
-                color.red < .1f && color.green > .7f && color.blue > .7f
+        fun pixels(ms: Long): IntArray {
+            val image = frame(ms)
+            System.getenv("DIARY_RENDER_DIR")?.let { output ->
+                ImageIO.write(image, "png", File(output).apply { mkdirs() }.resolve("indicator-$ms.png"))
             }
+            return image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
         }
-        fun cloudTop(image: BufferedImage) = image.getRGB(0, 0, image.width, 28, null, 0, image.width)
-
         try {
-            val start = frame(32)
-            val partial = frame(780)
-            val full = frame(1_600)
-            val restarted = frame(1_820)
-
-            val cloudRows = (0 until start.height).filter { row ->
-                (0 until start.width).any { column -> start.getRGB(column, row) != Color.Black.toArgb() }
-            }
-            assertEquals(0, cloudRows.first())
-            assertEquals(start.height - 1, cloudRows.last())
-            assertTrue(cloudTop(start).any { it != Color.Black.toArgb() })
-            assertTrue(cloudTop(start).contentEquals(cloudTop(full)))
-            assertTrue(coloredRows(start).isEmpty())
-            val partialRows = coloredRows(partial)
-            val fullRows = coloredRows(full)
-            assertTrue(partialRows.isNotEmpty(), "Стрелка должна частично заполниться к середине цикла")
-            assertTrue(fullRows.isNotEmpty(), "Стрелка должна заполниться к концу цикла")
-            assertTrue(fullRows.first() < partialRows.first())
-            assertEquals(fullRows.last(), partialRows.last())
-            assertTrue(coloredRows(restarted).isEmpty())
+            val start = pixels(510)
+            val shifted = pixels(850)
+            val dots = listOf(41, 60, 79).map { 67 * 120 + it }
+            assertTrue(Color(start[dots.first()]).red > Color(start[dots.last()]).red)
+            assertTrue(Color(shifted[dots.last()]).red > Color(shifted[dots.first()]).red)
+            assertTrue(start.indices.filter { start[it] != shifted[it] }.all {
+                it % 120 in 34..86 && it / 120 in 60..75
+            })
+            motion = false
+            val still = pixels(1800)
+            assertTrue(still.contentEquals(pixels(2200)))
+            assertTrue(dots.all { Color(still[it]).red > .5f })
+            motion = true
+            operation = DiaryOperation.Offline
+            val transition = pixels(2280)
+            val paused = pixels(2500)
+            assertFalse(transition.contentEquals(paused))
+            assertTrue(paused.contentEquals(pixels(3100)))
+            assertTrue(paused.any { Color(it).red > .8f && Color(it).blue < .5f })
+            assertTrue((20..100).all { Color(paused[it * 120 + it]).red > .8f })
+            assertEquals(Color.Black.toArgb(), paused[dots.first()])
         } finally {
             scene.close()
         }
+    }
+
+    @Test
+    fun lostConnectionDuringUploadPausesSyncUntilDropboxReturns() = runBlocking {
+        val controller = DiaryController(PreviewPlatform(false) { request ->
+            when (diaryJson.parseToJsonElement(request).jsonObject.value("action")) {
+                "save" -> """{"data":{"cloud_configured":true,"cloud_connected":true,"upload_pending":true}}"""
+                "upload_status" -> """{"data":{"upload_pending":false,"upload_succeeded":false,"cloud_connected":false}}"""
+                "background_refresh" -> """{"data":{"cloud_configured":true,"cloud_connected":true}}"""
+                else -> error("Unexpected bridge call")
+            }
+        }, this)
+        controller.update("save")
+        assertEquals(DiaryOperation.Uploading, controller.operation)
+        controller.refreshUploadStatus()
+        assertFalse(controller.uploadPending)
+        assertFalse(controller.showUploadSuccess)
+        assertEquals(DiaryOperation.Offline, controller.operation)
+        controller.refreshInBackground()
+        assertNull(controller.operation)
     }
 
     @Test
@@ -1349,12 +1414,19 @@ class DiaryScreenTest {
             val controller = DiaryController(PreviewPlatform(mobile), scope)
             val state = fixture(mobile).copy(
                 repeats = listOf(Entry("1", name = "Проверить почту", group = "work"),
-                    Entry("2", name = "Полить цветы", disabled = true)),
+                    Entry("2", name = "Полить цветы", disabled = true),
+                    Entry("4", name = "Проверить отчёт", disabled = true, pausedUntil = "02-01-2027")),
                 postponed = listOf(Entry("3", name = "Подготовить отчёт", group = "work",
                     date = "18-12-2026", appearanceTime = "10:00")),
             )
             try {
                 val width = if (mobile) 360 else 900
+                render(width, 720, "repeat-pause-$width") {
+                    DiaryTheme(state, mobile) {
+                        DateSelection("02-01-2027", {}, earliest = LocalDate(2027, 1, 1),
+                            title = "Дата возобновления повторов") {}
+                    }
+                }
                 for (section in listOf("repeat_tasks", "postponed")) {
                     render(width, 720, "$section-$width") {
                         DiaryTheme(state, mobile) { DiaryBackdrop(state.settings) { SpecialTasksPage(controller, state, section) } }

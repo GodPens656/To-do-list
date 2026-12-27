@@ -129,28 +129,22 @@ private class DesktopDiary : DiaryPlatform {
     }
 
     override suspend fun applyReminders(plan: ReminderPlan) {
-        reminderExecutor.execute {
-            val now = Clock.System.now()
-            val old = reminder
-            reminder = plan
-            val zone = TimeZone.currentSystemDefault()
-            val target = reminderTime?.takeIf { it > now && plan.sameSchedule(old) } ?: plan.next(now, zone)
-            schedule(target)
-        }
+        reminderExecutor.execute { schedule(plan) }
     }
 
-    private fun schedule(target: Instant?) {
+    private fun schedule(plan: ReminderPlan) {
+        val now = Clock.System.now()
+        val zone = TimeZone.currentSystemDefault()
+        val result = plan.resumeSchedule(now, zone, reminderTime, reminder)
         reminderFuture?.cancel(false)
-        reminderTime = target
-        if (target == null) return
-        reminderFuture = reminderExecutor.schedule({
-            reminder?.let { plan ->
-                val now = Clock.System.now()
-                val zone = TimeZone.currentSystemDefault()
-                if (plan.allowed(now, zone) == now) showReminders(plan.messages(now, zone))
-                schedule(plan.next(now, zone))
-            }
-        }, (target - Clock.System.now()).inWholeMilliseconds.coerceAtLeast(0), TimeUnit.MILLISECONDS)
+        reminder = plan
+        reminderTime = result.next
+        reminderFuture = result.next?.let { target ->
+            // Relative timers can pause during sleep. Recheck wall time after waking.
+            val delay = (target - now).inWholeNanoseconds.coerceIn(0, TimeUnit.SECONDS.toNanos(30))
+            reminderExecutor.schedule({ schedule(plan) }, delay, TimeUnit.NANOSECONDS)
+        }
+        if (result.deliver) showReminders(plan.messages(now, zone))
     }
 
     private fun showReminders(messages: List<String>) = EventQueue.invokeLater {

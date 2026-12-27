@@ -798,6 +798,11 @@ class Cloud(SharedGroupsMixin, LeaderboardMixin):
             except Exception as exc:
                 print(f"Ошибка фоновой выгрузки: {type(exc).__name__}")
             finally:
+                # Не каждая ошибка записи означает потерю связи. Проверяем её
+                # в рабочем потоке до того, как клиент увидит завершение.
+                if (login_password is not None and not succeeded
+                        and getattr(self, "_upload_unavailable_callback", None) and self.connect):
+                    self.connect = self.check_connect()
                 with self._upload_cv:
                     self._upload_in_progress = False
                     if login_password is not None:

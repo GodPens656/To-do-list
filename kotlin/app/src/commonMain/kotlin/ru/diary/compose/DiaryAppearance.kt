@@ -61,6 +61,7 @@ internal data class DiaryColors(
     val loading: Color = surface,
     val dialog: Color = surface,
     val inputSurface: Color = button,
+    val sync: Color = accent,
 ) {
     val muted get() = text.copy(alpha = .72f)
     val softBorder get() = border.copy(alpha = .56f)
@@ -148,6 +149,7 @@ internal fun DiaryTheme(state: DiaryState, mobile: Boolean, content: @Composable
         loading = parseColor(palette.value("LoadColor"), if (dark) fallback.loading else Color(0xfff7f7f8)),
         dialog = parseColor(palette.value("DialogOverlayColor"), if (dark) fallback.dialog else Color(0xfff7f7f8)),
         inputSurface = inputSurface,
+        sync = if (accent.isNotEmpty()) progress else if (dark) Color(0xff95b5ff) else Color(0xff3769d7),
     )
     val scheme = if (dark) darkColorScheme(primary = colors.accent, onPrimary = colors.onAccent,
         surface = colors.surface, onSurface = colors.text, background = colors.background, onBackground = colors.text,

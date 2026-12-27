@@ -51,6 +51,7 @@ internal data class Entry(
     @SerialName("repeat_value") val repeatValue: JsonElement = JsonPrimitive(1),
     @SerialName("deadline_days") val deadlineDays: String = "",
     val disabled: Boolean = false,
+    @SerialName("paused_until") val pausedUntil: String = "",
     val date: String = "",
     val attachments: List<Attachment> = emptyList(),
     val subtasks: List<Subtask> = emptyList(),

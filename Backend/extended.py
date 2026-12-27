@@ -13,7 +13,7 @@ from .core import Backend, local_now, local_today
 from .validation import normalize_subtasks, should_collapse_task, text_length_error
 from .execution_period import repeat_execution_bounds
 from .security import hash_password, verify_password
-from .schedule import build_schedule, normalize_weekdays
+from .schedule import build_schedule, normalize_weekdays, repeat_pauses, repeat_status
 from .cloud import Cloud
 from .storage import STORAGE_LOCK, save_data, empty_data, ensure_split_storage, load_all_sections, save_all_sections
 from .json_migration import migrate_legacy_storage
@@ -912,7 +912,7 @@ class Backend2:
         tasks = []
         today_str = today.strftime('%d-%m-%Y')
         for item in data["repeat_tasks"]:
-            if not isinstance(item, dict) or item.get("disabled", False):
+            if not isinstance(item, dict) or repeat_status(item, today)["disabled"]:
                 continue
             repeat_type, repeat_value = self._normalize_repeat_rule(item.get("repeat_type", "day"), item.get("repeat_value", 1))
             last_date = item.get("last_date", "")
@@ -944,7 +944,8 @@ class Backend2:
         """Возвращает список (текст_дела, тип_повторения, значение_повторения, группа, id)
         для повторяющихся дел"""
         itog = []
-        today_str = local_today(self.web, self.page).strftime('%d-%m-%Y')
+        today = local_today(self.web, self.page)
+        today_str = today.strftime('%d-%m-%Y')
         for item in self._load()["repeat_tasks"]:
             if not isinstance(item, dict):
                 continue
@@ -970,17 +971,29 @@ class Backend2:
                 "repeat_execution": deepcopy(item.get("repeat_execution")),
                 "attachments": deepcopy(item.get("attachments") or []),
                 "subtasks": deepcopy(item.get("subtasks") or []),
-                "disabled": bool(item.get("disabled", False)),
+                **repeat_status(item, today),
             }
             itog.append((task_text, repeat_type, repeat_value, group_id, task_id, metadata))
         return itog
 
-    def set_repeat_task_disabled(self, task_id, disabled=True):
-        """Отключает или включает создание повторяющегося дела по его ID."""
+    def set_repeat_task_disabled(self, task_id, disabled=True, *, until=None):
+        """Отключает повтор бессрочно или до указанного дня, либо включает его."""
+        today = local_today(self.web, self.page)
+        if until is not None:
+            resume = self._normalize_postponed_date(until)
+            if not disabled or not resume or resume <= today:
+                raise ValueError("Выберите дату возобновления позже сегодняшней.")
         data = self._load()
         for item in data["repeat_tasks"]:
             if item.get("id") == task_id:
-                item["disabled"] = bool(disabled)
+                item["disabled"] = bool(disabled and until is None)
+                # Only change the current pause, keeping skipped calendar days.
+                pauses = [(a, min(b, today)) for a, b in repeat_pauses(item) if a < today]
+                if until is not None:
+                    start = pauses.pop()[0] if pauses and pauses[-1][1] == today else today
+                    pauses.append((start, resume))
+                item["pauses"] = [{"from": a.strftime("%d-%m-%Y"), "until": b.strftime("%d-%m-%Y")}
+                                  for a, b in pauses]
                 self._save(data)
                 self.cloud.alg_for_redact()
                 return True

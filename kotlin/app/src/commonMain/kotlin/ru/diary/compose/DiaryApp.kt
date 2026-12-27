@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -92,6 +93,14 @@ internal class DiaryController(
         private set
     var showUploadSuccess by mutableStateOf(false)
         private set
+    val operation: DiaryOperation?
+        get() = when {
+            state?.cloudOffline == true && page == "home" && editor == null -> DiaryOperation.Offline
+            uploadPending -> DiaryOperation.Uploading
+            showUploadSuccess -> DiaryOperation.Success
+            busy -> DiaryOperation.Loading
+            else -> null
+        }
     private var uploadSuccessTimer: Job? = null
     var offlineDialog by mutableStateOf<DropboxCheck?>(null)
         private set
@@ -235,7 +244,13 @@ internal class DiaryController(
         if (busy || !serial.tryLock()) return
         try {
             when (val status = platform.call("upload_status", "include_result" to true)) {
-                is JsonObject -> updateUploadStatus(status.flag("upload_pending"), status.flag("upload_succeeded"))
+                is JsonObject -> {
+                    val connected = status["cloud_connected"]?.jsonPrimitive?.booleanOrNull
+                    if (connected != null && state?.cloudConnected != connected) {
+                        state = state?.copy(cloudConnected = connected)
+                    }
+                    updateUploadStatus(status.flag("upload_pending"), status.flag("upload_succeeded"))
+                }
                 else -> updateUploadStatus(status.jsonPrimitive.boolean)
             }
         } catch (cancelled: CancellationException) {
@@ -251,7 +266,7 @@ internal class DiaryController(
     private fun updateUploadStatus(pending: Boolean, succeeded: Boolean = false) {
         val completed = uploadPending && !pending && succeeded
         uploadPending = pending
-        if (pending) {
+        if (pending || state?.cloudOffline == true) {
             uploadSuccessTimer?.cancel()
             showUploadSuccess = false
         } else if (completed) {
@@ -516,11 +531,9 @@ internal fun DiaryApp(
                             }
                         }
                     }
-                    if ((controller.busy || controller.uploadPending || controller.showUploadSuccess) &&
-                        !controller.loadingPage && controller.state != null &&
+                    if (!controller.loadingPage && controller.state != null && !state.locked &&
                         (controller.page != "home" || controller.editor != null)) {
-                        DiaryOperationIndicator(controller.uploadPending, Modifier.align(Alignment.TopEnd).padding(10.dp),
-                            color = MaterialTheme.colorScheme.primary, uploadSucceeded = controller.showUploadSuccess)
+                        DiaryOperationIndicator(controller.operation, Modifier.align(Alignment.TopEnd).padding(10.dp))
                     }
                     SnackbarHost(controller.messages, Modifier.align(Alignment.BottomCenter).padding(12.dp))
                     controller.award?.let { award ->
@@ -736,7 +749,7 @@ internal fun DiaryField(
     value: String, change: (String) -> Unit, label: String,
     modifier: Modifier = Modifier.fillMaxWidth(), multiline: Boolean = false, password: Boolean = false,
     submit: (() -> Unit)? = null, leading: DiarySymbol? = null, autofocus: Boolean = false, numeric: Boolean = false,
-    shiftEnterLineBreak: Boolean = false,
+    shiftEnterLineBreak: Boolean = false, trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalDiaryColors.current
     val focus = remember { FocusRequester() }
@@ -785,9 +798,12 @@ internal fun DiaryField(
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 if (leading != null) MaterialGlyph(leading, 22.dp, colors.muted)
                 Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.muted)
+                    if (value.isEmpty()) Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.muted,
+                        maxLines = if (trailing == null) Int.MAX_VALUE else 1,
+                        overflow = if (trailing == null) TextOverflow.Clip else TextOverflow.Ellipsis)
                     input()
                 }
+                trailing?.invoke()
                 if (password) SymbolButton(if (revealing) DiarySymbol.VISIBILITY_OFF else DiarySymbol.VISIBILITY,
                     if (revealing) "Скрыть пароль" else "Показать пароль", size = 33.dp, fill = Color.Transparent) {
                     revealing = !revealing

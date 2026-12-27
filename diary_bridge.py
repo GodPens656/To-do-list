@@ -181,8 +181,15 @@ class Diary:
             return {"locked": True, **self.startup_preferences()}
         from Backend.usage_notes import USAGE_NOTES
         from Backend.version import APP_VERSION
+        from Backend.core import local_today
+        from Backend.schedule import repeat_status
 
         data = self.back._load()
+        today = local_today()
+        repeats = _records(data["repeat_tasks"])
+        for item in repeats:
+            item.update(repeat_status(item, today))
+            item.pop("pauses", None)
         settings = self.extended.read_settings()
         groups = self.back.get_groups()
         if not any(group["id"] == "default" for group in groups):
@@ -199,7 +206,7 @@ class Diary:
             "tasks": _records(data["tasks"]),
             "notes": {group["id"]: _records(group.get("notes", []), group["id"])
                       for group in data["groups"] if group.get("type") == "notes"},
-            "repeat_tasks": _records(data["repeat_tasks"]),
+            "repeat_tasks": repeats,
             "postponed": _records(data["postponed"]),
             "settings": settings,
             "appearance": self.appearance(settings),
@@ -455,7 +462,10 @@ class Diary:
             return self.startup_preferences()
         if command == "upload_status":
             pending, succeeded = self.cloud.upload_status()
-            return {"upload_pending": pending, "upload_succeeded": succeeded} if fields.get("include_result") else pending
+            if not fields.get("include_result"):
+                return pending
+            return {"upload_pending": pending, "upload_succeeded": succeeded,
+                    "cloud_connected": self.cloud_configured and self.cloud.connect}
         if command == "unlock":
             _require(self.extended.verify_app_password(fields["password"]), "Неверный пароль.")
             self.locked = False
@@ -482,7 +492,9 @@ class Diary:
             "reorder": lambda: self.reorder(**fields),
             "subtasks": lambda: _require(back.update_subtasks(**fields), "Дело уже удалено."),
             "toggle": lambda: back.redact_statusB(fields["id"], fields["completed"]),
-            "repeat_disabled": lambda: self.extended.set_repeat_task_disabled(fields["id"], fields["disabled"]),
+            "repeat_disabled": lambda: _require(self.extended.set_repeat_task_disabled(
+                fields["id"], fields["disabled"], until=fields.get("until"),
+            ), "Повторяющееся дело уже удалено."),
             "undo": back.undo_last_action,
             "group_create": lambda: _require(back.create_group(fields["name"], group_type=fields["type"])),
             "group_rename": lambda: _require(back.rename_group(fields["id"], fields["name"])),

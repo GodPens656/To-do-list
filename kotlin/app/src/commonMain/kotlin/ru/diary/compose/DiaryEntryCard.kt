@@ -42,10 +42,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.daysUntil
+import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -218,7 +220,10 @@ private fun EntryWords(
                 else -> if (entry.repeatValue.toString() == "1") "Каждый день" else "Каждые ${entry.repeatValue} дн."
             }
             TaskBadge(DiarySymbol.REPEAT, repeat, colors.muted)
-            if (entry.disabled) TaskBadge(DiarySymbol.PAUSE, "Повтор отключён", colors.warning)
+            if (entry.disabled) {
+                val label = if (entry.pausedUntil.isEmpty()) "Повтор отключён" else "Пауза до ${entry.pausedUntil}"
+                TaskBadge(DiarySymbol.PAUSE, label, colors.warning)
+            }
         }
         if (section == "postponed" && entry.date.isNotBlank()) {
             TaskBadge(DiarySymbol.TODAY, "Появится ${entry.date} ${entry.appearanceTime}".trimEnd(), colors.muted)
@@ -301,6 +306,7 @@ internal fun executionPeriodTone(start: LocalDateTime, end: LocalDateTime): Colo
 internal fun EntryMenu(controller: DiaryController, entry: Entry, section: String, size: Dp = 40.dp,
                        beforeChange: () -> Unit = {}) {
     var open by remember { mutableStateOf(false) }
+    var pickResumeDate by rememberSaveable(entry.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Box {
         SymbolButton(DiarySymbol.MORE_VERT, if (section == "notes") "Действия с заметкой" else "Действия с делом",
@@ -323,9 +329,17 @@ internal fun EntryMenu(controller: DiaryController, entry: Entry, section: Strin
                         seedSubtasks = entry.subtasks.map { Subtask(it.name) })
                 }
             }
-            if (section == "repeat_tasks") MenuAction(if (entry.disabled) "Включить повтор" else "Отключить повтор",
-                if (entry.disabled) DiarySymbol.PLAY_ARROW else DiarySymbol.PAUSE) {
-                close { controller.perform("repeat_disabled", "id" to entry.id, "disabled" to !entry.disabled) }
+            if (section == "repeat_tasks") {
+                val pauseLabel = when {
+                    entry.pausedUntil.isNotEmpty() -> "Изменить дату паузы"
+                    entry.disabled -> "Возобновить с даты…"
+                    else -> "Отключить до даты…"
+                }
+                MenuAction(pauseLabel, DiarySymbol.CALENDAR_MONTH) { close { pickResumeDate = true } }
+                MenuAction(if (entry.disabled) "Включить повтор" else "Отключить повтор",
+                    if (entry.disabled) DiarySymbol.PLAY_ARROW else DiarySymbol.PAUSE) {
+                    close { controller.perform("repeat_disabled", "id" to entry.id, "disabled" to !entry.disabled) }
+                }
             }
             if (section == "tasks") {
                 controller.state?.groups?.firstOrNull { it.id == entry.group && it.type == "tasks" }?.let { group ->
@@ -345,6 +359,13 @@ internal fun EntryMenu(controller: DiaryController, entry: Entry, section: Strin
                     }
                 }
             }
+        }
+    }
+    if (pickResumeDate) {
+        val tomorrow = today().plus(1, DateTimeUnit.DAY)
+        DateSelection(entry.pausedUntil.ifEmpty { tomorrow.legacyText() }, { pickResumeDate = false },
+            earliest = tomorrow, title = "Дата возобновления повторов") { date ->
+            controller.perform("repeat_disabled", "id" to entry.id, "disabled" to true, "until" to date)
         }
     }
 }

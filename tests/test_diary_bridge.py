@@ -36,6 +36,7 @@ class DiaryBridgeTest(unittest.TestCase):
                 {"action": "snapshot"},
                 {"action": "save", "args": {"section": "tasks", "group": "default", "id": None,
                                               "text": "Offline task", "kept": [], "added": []}},
+                {"action": "upload_status", "args": {"include_result": True}},
                 {"action": "background_refresh"},
             )
             response = subprocess.run(
@@ -44,7 +45,8 @@ class DiaryBridgeTest(unittest.TestCase):
                 encoding="utf-8", capture_output=True, timeout=30, env=env,
             )
             self.assertEqual(response.returncode, 0, response.stderr)
-            initial, saved, refreshed = [json.loads(line)["data"] for line in response.stdout.splitlines()]
+            initial, saved, status, refreshed = [json.loads(line)["data"] for line in response.stdout.splitlines()]
+            self.assertEqual(status, {"upload_pending": False, "upload_succeeded": False, "cloud_connected": False})
             self.assertTrue(initial["cloud_configured"])
             self.assertFalse(initial["cloud_connected"])
             self.assertFalse(initial["upload_blocked"])
@@ -215,6 +217,12 @@ assert not (root / ".diary-key").exists()
         repeat = call("save", repeat_execution=next_day_period,
                       **(repeat_fields | {"id": repeat["id"]}))["repeat_tasks"][0]
         self.assertEqual(repeat["repeat_execution"], next_day_period)
+        until = (datetime.now().date() + timedelta(days=4)).strftime("%d-%m-%Y")
+        paused = call("repeat_disabled", id=repeat["id"], disabled=True, until=until)["repeat_tasks"][0]
+        self.assertTrue(paused["disabled"])
+        self.assertEqual(paused["paused_until"], until)
+        self.assertEqual(call("snapshot")["repeat_tasks"][0], paused)
+        self.assertEqual(call("repeat_disabled", id=repeat["id"], disabled=False)["repeat_tasks"][0], repeat)
         later = call("save", section="postponed", text="Later", planned="05-12-2080",
                      appearance_time="17:45", subtasks=[checked], **fields)["postponed"]
         self.assertEqual(later[0]["subtasks"], [checked])

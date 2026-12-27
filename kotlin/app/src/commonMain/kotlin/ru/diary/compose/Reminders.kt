@@ -31,10 +31,14 @@ internal data class ReminderPlan(
 ) {
     fun next(now: Instant, zone: TimeZone): Instant? = allowed(now + interval.minutes, zone)
 
-    // Both the alarm and the recovery job consume the same persisted deadline.
-    fun resumeSchedule(now: Instant, zone: TimeZone, pending: Instant?): ReminderSchedule {
-        if (pending == null) return ReminderSchedule(next(now, zone))
-        if (pending > now) return ReminderSchedule(allowed(pending, zone))
+    // Timers, recovery and task edits all consume the same deadline.
+    fun resumeSchedule(now: Instant, zone: TimeZone, pending: Instant?, previousPlan: ReminderPlan? = this): ReminderSchedule {
+        if (pending == null || !sameSchedule(previousPlan)) return ReminderSchedule(next(now, zone))
+        if (pending > now) {
+            // Keep a near deadline on clock changes. After a clock rollback or a change
+            // of time zone, a distant deadline must still respect local quiet hours.
+            return ReminderSchedule(allowed(minOf(pending, now + interval.minutes), zone))
+        }
         val earliest = allowed(now, zone)
         if (earliest != now) return ReminderSchedule(earliest)
         return ReminderSchedule(next(now, zone), deliver = true)
@@ -71,7 +75,7 @@ internal data class ReminderPlan(
         }.ifEmpty { listOf("Не забывайте о своих делах") }
     }
 
-    fun sameSchedule(other: ReminderPlan?) =
+    private fun sameSchedule(other: ReminderPlan?) =
         other?.let { enabled == it.enabled && interval == it.interval && quietStart == it.quietStart && quietEnd == it.quietEnd } == true
 }
 

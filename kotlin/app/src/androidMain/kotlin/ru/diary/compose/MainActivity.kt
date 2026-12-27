@@ -23,10 +23,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
@@ -52,11 +56,16 @@ class MainActivity : ComponentActivity() {
         testAfterPermission = false
     }
 
-    private fun showTestReminder() = AndroidReminders.notify(this, listOf("Не забывайте о своих делах"))
+    private fun showTestReminder() = AndroidReminders.notify(this, listOf("Не забывайте о своих делах"), test = true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val platform = createPlatform()
+        lifecycleScope.launch(Dispatchers.IO) {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                AndroidReminders.watch(applicationContext)
+            }
+        }
         var firstFrameReady = false
         val root = window.decorView
         root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {

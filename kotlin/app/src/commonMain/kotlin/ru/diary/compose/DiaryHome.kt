@@ -155,38 +155,32 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
     }
 
     val searchRow: @Composable (Dp) -> Unit = { width ->
-        val uploading = controller.uploadPending
-        val uploadSucceeded = controller.showUploadSuccess
-        val showIndicator = controller.page == "home" && controller.editor == null &&
-            (controller.busy || uploading || uploadSucceeded)
-        val minimumInlineWidth = if (showSearch) 304.dp else 280.dp
-        val uploadBelowSearch = showIndicator && (uploading || uploadSucceeded) && width < minimumInlineWidth
-        Column(Modifier.width(width).tutorialTarget(Tip.Search), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (showIndicator && !uploadBelowSearch) {
-                    DiaryOperationIndicator(uploading, uploadHeight = homeSearchHeight, uploadSucceeded = uploadSucceeded)
+        val hint = if (width < (if (showSearch) 316.dp else 254.dp)) "Поиск…" else "$searchLabel…"
+        val indicator: @Composable () -> Unit = {
+            val operation = controller.operation.takeIf { controller.page == "home" && controller.editor == null }
+            DiaryOperationIndicator(operation, size = 28.dp)
+        }
+        Row(Modifier.width(width).tutorialTarget(Tip.Search), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (showSearch) {
+                DiaryField(search, { search = it }, hint, Modifier.weight(1f),
+                    leading = if (width < 280.dp) null else DiarySymbol.SEARCH, autofocus = true, trailing = indicator)
+                SymbolButton(DiarySymbol.CLOSE, "Закрыть поиск", size = homeSearchHeight) {
+                    search = ""
+                    showSearch = false
                 }
-                if (showSearch) {
-                    DiaryField(search, { search = it }, "$searchLabel…", Modifier.weight(1f),
-                        leading = DiarySymbol.SEARCH, autofocus = true)
-                    SymbolButton(DiarySymbol.CLOSE, "Закрыть поиск", size = homeSearchHeight) {
-                        search = ""
-                        showSearch = false
-                    }
-                } else {
-                    Row(Modifier.weight(1f).heightIn(min = homeSearchHeight)
-                        .clip(RoundedCornerShape(12.dp)).background(colors.inputSurface)
-                        .clickable(role = Role.Button) { showSearch = true }.padding(horizontal = 15.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        MaterialGlyph(DiarySymbol.SEARCH, 22.dp, colors.muted)
-                        Text("$searchLabel…", color = colors.muted, style = MaterialTheme.typography.bodyLarge)
-                    }
+            } else {
+                Row(Modifier.weight(1f).heightIn(min = homeSearchHeight)
+                    .clip(RoundedCornerShape(12.dp)).background(colors.inputSurface)
+                    .clickable(role = Role.Button) { showSearch = true }.padding(horizontal = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    MaterialGlyph(DiarySymbol.SEARCH, 22.dp, colors.muted)
+                    Text(hint, Modifier.weight(1f), color = colors.muted,
+                        style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    indicator()
                 }
-                if (!isNotes) TaskFilterButton(filterApplied) { controller.open("filter") }
             }
-            if (uploadBelowSearch) {
-                DiaryOperationIndicator(uploading, uploadHeight = homeSearchHeight, uploadSucceeded = uploadSucceeded)
-            }
+            if (!isNotes) TaskFilterButton(filterApplied) { controller.open("filter") }
         }
     }
     val tabs: @Composable () -> Unit = {

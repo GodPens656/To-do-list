@@ -381,26 +381,39 @@ internal fun DiaryDate(value: String, change: (String) -> Unit, label: String, m
         DiaryField(value, change, "$label · ДД-ММ-ГГГГ", Modifier.weight(1f))
         SymbolButton(DiarySymbol.CALENDAR_MONTH, "Выбрать дату", size = 40.dp, radius = 20.dp) { show = true }
     }
-    if (show) DateSelection(value, { show = false }, change)
+    if (show) DateSelection(value, { show = false }, change = change)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DateSelection(value: String, dismiss: () -> Unit, change: (String) -> Unit) {
+internal fun DateSelection(
+    value: String, dismiss: () -> Unit, earliest: LocalDate? = null, title: String? = null, change: (String) -> Unit,
+) {
     val colors = LocalDiaryColors.current
     val pickerColors = DatePickerDefaults.colors(containerColor = colors.dialog)
+    val dates = remember(earliest) {
+        val minimum = earliest?.atStartOfDayIn(TimeZone.UTC)?.toEpochMilliseconds() ?: Long.MIN_VALUE
+        object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis >= minimum
+            override fun isSelectableYear(year: Int) = earliest == null || year >= earliest.year
+        }
+    }
     val picker = rememberDatePickerState(initialSelectedDateMillis = legacyDate(value)
-        ?.atStartOfDayIn(TimeZone.UTC)?.toEpochMilliseconds())
+        ?.atStartOfDayIn(TimeZone.UTC)?.toEpochMilliseconds(), selectableDates = dates)
     DatePickerDialog(onDismissRequest = dismiss,
         modifier = Modifier.border(1.dp, colors.softBorder, DiaryDialogShape),
         shape = DiaryDialogShape,
         colors = pickerColors,
-        confirmButton = { DiaryAction("Выбрать", primary = true) {
+        confirmButton = { DiaryAction("Выбрать", primary = true,
+            enabled = picker.selectedDateMillis?.let(dates::isSelectableDate) == true) {
             picker.selectedDateMillis?.let { change(Instant.fromEpochMilliseconds(it).toLocalDateTime(TimeZone.UTC).date.legacyText()) }
             dismiss()
         } },
         dismissButton = { DiaryAction("Отмена", onClick = dismiss) }) {
-        DatePicker(picker, colors = pickerColors)
+        if (title == null) DatePicker(picker, colors = pickerColors)
+        else DatePicker(picker, colors = pickerColors, title = {
+            Text(title, Modifier.padding(start = 24.dp, top = 16.dp), style = MaterialTheme.typography.labelLarge)
+        })
     }
 }
 

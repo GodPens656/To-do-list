@@ -35,6 +35,40 @@ class RemindersTest {
     }
 
     @Test
+    fun editingTasksAtDeadlineUsesLatestTextAndConsumesOneReminder() {
+        val due = Instant.parse("2026-12-05T10:00:00Z")
+        val next = Instant.parse("2026-12-05T10:15:00Z")
+        val edited = quiet.copy(tasks = listOf(ReminderTask("Звонок", "default", "", false, true)))
+        val result = edited.resumeSchedule(due, zone, due, quiet)
+        assertEquals(ReminderSchedule(next, deliver = true), result)
+        assertEquals(listOf("Звонок. Не забывайте"), edited.messages(due, zone))
+        assertEquals(ReminderSchedule(next), edited.resumeSchedule(due, zone, result.next))
+        val changed = edited.copy(interval = 5)
+        assertEquals(ReminderSchedule(Instant.parse("2026-12-05T10:05:00Z")),
+            changed.resumeSchedule(due, zone, due, edited))
+    }
+
+    @Test
+    fun clockChangesKeepNearDeadlineAndLimitWaitAfterRollback() {
+        val now = Instant.parse("2026-12-05T10:00:00Z")
+        val near = Instant.parse("2026-12-05T10:01:00Z")
+        val distant = Instant.parse("2026-12-05T11:01:00Z")
+        assertEquals(ReminderSchedule(near), quiet.resumeSchedule(now, zone, near))
+        assertEquals(ReminderSchedule(Instant.parse("2026-12-05T10:15:00Z")),
+            quiet.resumeSchedule(now, zone, distant))
+    }
+
+    @Test
+    fun zoneChangeRechecksQuietHoursWithoutDeferringEachRecovery() {
+        val now = Instant.parse("2026-12-05T19:50:00Z")
+        val pending = Instant.parse("2026-12-05T20:05:00Z")
+        val morning = Instant.parse("2026-12-06T05:00:00Z")
+        assertEquals(ReminderSchedule(morning), quiet.resumeSchedule(now, zone, pending))
+        assertEquals(ReminderSchedule(morning), quiet.resumeSchedule(pending, zone, morning))
+        assertEquals(ReminderSchedule(pending), quiet.resumeSchedule(now, TimeZone.UTC, morning))
+    }
+
+    @Test
     fun recoveryRespectsQuietHoursAndDisabledReminders() {
         val due = Instant.parse("2026-12-05T18:55:00Z")
         val night = Instant.parse("2026-12-05T19:05:00Z")

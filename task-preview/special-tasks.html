@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Особые дела · Дневник</title>
+<style>
+:root{--ink:#1d2b2a;--sub:#63716f;--line:#e4e9e7;--green:#10785f;--mint:#e4f5ee;--blue:#4777cf;--soft:#f4f7f6}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#f5f7f6;font:15px/1.45 "Segoe UI",Arial,sans-serif}
+button,input,select{font:inherit;color:inherit;min-width:0}
+button{border:0;cursor:pointer;background:transparent;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;border-radius:10px;font-size:14px;font-weight:600;padding:0 12px;transition:background .15s,color .15s}
+button:hover{background:#edf3f0}
+button:active{transform:translateY(1px)}
+button:disabled{opacity:.42;pointer-events:none}
+:focus-visible{outline:3px solid #68b7a4;outline-offset:2px}
+[hidden]{display:none!important}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:middle}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(28px,3vw,36px);line-height:1.18;letter-spacing:-.04em}
+h2{font-size:20px;letter-spacing:-.025em;line-height:1.3}
+.wrap{width:min(1180px,92%);margin:auto}
+header{background:#fff;border-bottom:1px solid var(--line)}
+.bar,.brand,.controls,.title,.tools,.row,.between,.actions,.meta,.legend,.section-title,.pair,.heading,.foot,.quick,.selectline{display:flex;align-items:center;gap:10px}
+.bar,.between,.title,.heading,.foot,.selectline{justify-content:space-between}
+.bar{min-height:72px}
+.brand{font-size:22px;font-weight:700;letter-spacing:-.04em}
+.brand svg{height:36px;width:36px}
+.controls{color:#485653;gap:6px}
+.controls button{font-weight:500}
+.controls span.divider{height:19px;border-left:1px solid var(--line)}
+.title{margin:34px 0 26px}
+.primary{color:#fff;background:var(--green);min-height:44px;padding:0 18px;font-size:15px;box-shadow:0 2px 3px #145a4114}
+.primary:hover{background:#0b644f}
+.primary svg{width:21px;height:21px}
+main{padding-bottom:56px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(332px,30vw,370px);align-items:start;gap:24px}
+.panel{background:white;border:1px solid #e1e7e4;border-radius:19px;box-shadow:0 3px 6px #203b3003,0 1px 2px #203b3004}
+.list{min-width:0;--pad:26px;padding-bottom:15px}
+.tabs{display:flex;gap:26px;padding:0 var(--pad);border-bottom:1px solid var(--line)}
+.tabs button{position:relative;min-height:65px;font-size:15px;color:var(--sub);padding:0;border-radius:0}
+.tabs button:hover{background:none;color:var(--green)}
+.tabs button[aria-pressed=true]{color:var(--green)}
+.tabs button[aria-pressed=true]::after{content:"";position:absolute;inset:auto 0 -1px;height:3px;border-radius:3px;background:var(--green)}
+.count{font-size:12px;min-width:22px;padding:1px 6px;border-radius:8px;background:#eff2f1;font-variant-numeric:tabular-nums}
+[aria-pressed=true] .count{background:var(--mint)}
+.tools{margin:20px var(--pad) 0}
+input:not([type=checkbox]),select,.search,.outline{background:white;border:1px solid #dce3e0;border-radius:10px;height:44px;padding:0 12px}
+.search{display:flex;align-items:center;gap:10px;color:#7a8784;flex:1;min-width:0;background:#f8faf9;border-color:#e4e9e7}
+.search input[type=search]{border:0;padding:0;flex:1;background:none;outline:0;height:100%;font-size:14px;color:var(--ink)}
+.search:focus-within,input:focus,select:focus{border-color:var(--green);outline:none;box-shadow:0 0 0 3px #10785f16}
+input::placeholder{color:#73807e}
+.outline{font-weight:500}
+.outline:hover,.outline.active{border-color:#9fcfbe;background:#f1faf6;color:#056b50}
+#chips{display:flex;gap:6px;flex-wrap:wrap;margin:0 var(--pad)}
+#chips:not(:empty){margin-top:12px}
+#chips button{font-size:13px;border-radius:8px;background:var(--mint);color:var(--green);min-height:32px}
+#chips svg{width:15px}
+#rows{padding:0 var(--pad)}
+.section-title{gap:9px;margin:23px 0 4px;font-size:17px;font-weight:650;letter-spacing:-.02em}
+.section-title small{font-size:14px;color:var(--sub);font-weight:400;letter-spacing:0}
+.row{gap:12px;min-height:82px;padding:12px 0}
+.row+.row{border-top:1px solid #edf0ef}
+.detail{display:flex;justify-content:start;padding:0;text-align:left;gap:14px;min-width:0;flex:1;border-radius:7px}
+.detail:hover{background:none;color:var(--green)}
+.tile{width:46px;height:46px;flex:none;display:grid;place-items:center;background:var(--bg);color:var(--fg);border-radius:14px}
+.tile svg{width:24px;height:24px;stroke-width:1.75}
+.copy{display:block;min-width:0;overflow-wrap:anywhere}
+.name{display:block;font-size:16px;line-height:1.32;letter-spacing:-.012em;font-weight:600}
+.meta{margin-top:5px;font-size:13px;gap:8px;color:var(--sub);font-weight:400;flex-wrap:wrap;row-gap:2px}
+.meta svg{width:16px;height:16px;stroke-width:2}
+.meta span{display:inline-flex;align-items:center;gap:5px}
+.meta i,.dot{display:inline-block;width:3px;height:3px;border-radius:50%;background:#a2aba9}
+.repeat{color:var(--green)}
+.once{color:#3969bb}
+.actions{gap:6px}
+.actions .outline{height:36px;min-height:36px;font-size:13px;font-weight:500;gap:7px;color:#3e4c49;border-radius:9px}
+.actions svg{width:16px;height:16px}
+.icon{padding:0;width:36px;flex:none;color:#54635f}
+.actions .icon{width:30px}
+.actions .icon svg{width:20px;height:20px}
+.actions .resume{color:var(--green)}
+.next{font-size:13px;font-weight:500;color:#556360;white-space:nowrap;margin-right:5px}
+.paused .tile{filter:grayscale(.8)}
+.paused .meta span:first-child{color:#96601c}
+.empty{text-align:center;padding:56px 10px;color:var(--sub)}
+.empty p{margin:8px 0 18px}
+aside{display:grid;gap:20px;min-width:0}
+.calendar{padding:20px 22px 18px}
+.calendar h2{font-size:19px}
+.calendar .pair{gap:0}
+.week,.days{display:grid;grid-template-columns:repeat(7,1fr);justify-items:center;align-items:center}
+.week{margin:16px 0 5px;color:var(--sub);font-size:13px}
+.days{row-gap:3px}
+.days button{display:flex;position:relative;flex-direction:column;font-weight:500;gap:0;border-radius:12px;width:100%;max-width:42px;height:43px;padding:0;font-variant-numeric:tabular-nums}
+.days button:disabled{opacity:1;color:#9da8a5}
+.days .outside:disabled{color:#c6cdcb}
+.days button.today{background:var(--green);color:white}
+.days button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--green);background:var(--mint);color:#00634c}
+.days .marks{display:flex;justify-content:center;gap:3px;position:absolute;bottom:4px}
+.dot{width:6px;height:6px;background:#20a37b;flex:none}
+.dot.blue{background:#6696f0}
+.today:not([aria-pressed=true]) .dot{background:#aff3cd}
+.today:not([aria-pressed=true]) .blue{background:#a3d8ff}
+.legend{border-top:1px solid var(--line);margin-top:16px;padding-top:16px;justify-content:space-around;font-size:12px;color:#53625f;gap:6px}
+.legend span{display:inline-flex;align-items:center;gap:7px}
+.legend .dot{width:8px;height:8px}
+.vacation{position:relative;isolation:isolate;overflow:hidden;padding:24px;background:#e1f3eb;border:1px solid #cfe8dc;border-radius:19px;color:#154e41}
+.vacation h2{font-size:19px}
+.vacation p{color:#3f655c;max-width:185px;font-size:14px;margin:8px 0 19px}
+.vacation button{color:#135e4c;border:1px solid #badbce;background:#ffffffdb;min-height:39px;font-size:13px}
+.vacation button:hover{background:white}
+.vacation .art{position:absolute;z-index:-1;right:0;bottom:0;width:100%;height:auto;stroke:none}
+dialog{border:none;border-radius:20px;color:var(--ink);width:min(470px,94%);padding:0;box-shadow:0 24px 80px #12281f35;max-height:92dvh}
+dialog::backdrop{background:#13292160;backdrop-filter:blur(3px)}
+form{padding:22px 24px 24px}
+.heading{margin-bottom:16px}
+.heading h2{font-size:22px;overflow-wrap:anywhere}
+.field{display:grid;gap:6px;font-size:14px;font-weight:600;margin:15px 0}
+.field input,.field select{font-weight:400;width:100%;font-size:16px}
+.pair.fields{align-items:flex-start}
+.fields>*{flex:1;min-width:0;margin:0}
+.quick{gap:6px;flex-wrap:wrap;margin-top:12px}
+.quick button{background:var(--soft);font-size:13px;min-height:36px}
+.quick button:hover,.quick button[aria-pressed=true]{background:var(--mint);color:var(--green)}
+.foot{border-top:1px solid var(--line);padding-top:18px;margin-top:22px;flex-wrap:wrap}
+.hint,.prose p{font-size:14px;color:var(--sub);margin:8px 0;overflow-wrap:anywhere}
+.prose h3{margin-top:18px;font-size:16px}
+.preview{margin-top:16px;padding:13px;background:#eff7f3;border-radius:10px;color:#285d50;font-size:14px;overflow-wrap:anywhere}
+.danger{color:#ad3939}
+button.primary.danger{background:#b33434;color:white}
+.stacked button{width:100%;justify-content:flex-start;min-height:46px;gap:12px}
+.selectline{font-weight:600;font-size:14px}
+.selectline button{color:var(--green);font-size:13px}
+.check{display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px;cursor:pointer;overflow-wrap:anywhere}
+.check input{width:18px;height:18px;accent-color:var(--green);flex:none}
+#error{font-size:14px;margin-top:12px;color:#ad3939}
+#toast{position:fixed;z-index:5;bottom:22px;left:50%;transform:translateX(-50%);background:#203833;color:white;border-radius:13px;box-shadow:0 6px 24px #172f2733;padding:10px 12px 10px 18px;display:flex;align-items:center;gap:10px;width:max-content;max-width:94%;font-size:14px}
+#toast button{color:#99f2cd}
+#toast button:hover{background:#ffffff18}
+@media(max-width:1110px){
+.layout{gap:16px;grid-template-columns:minmax(0,1fr) 320px}.wrap{width:94%}.list{--pad:20px}.tabs{gap:18px}.tabs button{font-size:14px}.calendar{padding:16px}.vacation{padding:19px}.detail{gap:10px}.actions{gap:2px}.next{display:none}.meta .compact-date{display:inline-flex}
+}
+@media(min-width:1111px){.meta .compact-date{display:none}}
+@media(max-width:950px){
+.layout{display:flex;flex-direction:column}.list,aside{width:100%}.wrap{max-width:760px}.list{order:2}aside{order:1;grid-template-columns:1fr;gap:12px}.calendar{display:none}aside.open .calendar{display:block}.calendar .days button{max-width:60px}.vacation{display:flex;align-items:center;justify-content:space-between;padding:10px 16px}.vacation .art{width:225px;right:150px;bottom:-38px}.vacation h2{font-size:16px}.vacation p{display:none}.title{margin:24px 0 18px}.mobileCal{display:inline-flex}.title .pair{gap:8px}
+}
+@media(min-width:951px){.mobileCal{display:none}}
+@media(max-width:630px){
+.bar{min-height:58px}.brand{font-size:19px;gap:6px}.brand svg{width:30px;height:30px}.controls button{padding:0;width:38px}.controls button span,.divider{display:none}
+.wrap{width:calc(100% - 24px)}.title{margin:20px 2px 16px}.title button{padding:0;min-height:40px;height:40px;width:40px}.title .primary span{display:none}.title .primary svg{width:23px;height:23px}
+.layout{gap:12px}.list{--pad:14px}.tabs{justify-content:space-between;gap:4px}.tabs button{font-size:13px;min-height:54px;gap:4px}.tabs svg{display:none}.count{min-width:16px;font-size:11px;padding:1px 4px}.tools{margin-top:14px;gap:8px}.tools .outline{padding:0;width:44px}.tools .outline span{display:none}
+.row{gap:4px;min-height:76px}.detail{gap:9px}.tile{width:36px;height:36px;border-radius:11px}.tile svg{width:21px;height:21px}.name{font-size:15px}.meta{font-size:12px;gap:5px;row-gap:2px}.meta i{display:none}.meta span+ i+span:before{content:'·';color:#85928f}.section-title{font-size:16px;margin-top:20px}.section-title small{font-size:13px}
+.actions .outline{width:36px;padding:0}.actions button span{display:none}.actions .icon{width:28px}.actions .outline svg{width:18px;height:18px}
+.vacation{padding:8px 12px;border-radius:14px}.vacation button{min-height:36px;padding:0 9px}.vacation .art{width:175px;right:115px;bottom:-32px}.vacation h2{font-size:15px}
+form{padding:16px}.foot{gap:6px}.foot button{font-size:14px;padding:0 10px}.heading h2{font-size:19px}.fields{flex-wrap:wrap}.fields .field{flex-basis:128px}
+}
+@media(max-width:410px){.tabs .count{display:none}.vacation .art{display:none}.vacation button svg{display:none}.list{--pad:10px}.tabs button{font-size:12px}.vacation h2{font-size:14px}.vacation button{font-size:12px}.tile{width:32px;height:32px}.detail{gap:6px}.calendar{padding:12px}.days button{height:38px}.legend{font-size:11px}.legend span{gap:4px}.name{font-size:14px}.title h1{font-size:24px}}
+.meta .compact-date{font-weight:600;color:#455652}
+.compact-date::before{content:'·';color:#85928f}
+.return-date{display:block;color:#54635f;font-weight:400;font-size:13px;margin-top:3px}
+@media(max-width:950px){
+ .vacation .art{width:157px;right:178px;bottom:-13px}
+ .vacation button{background:white}
+}
+@media(max-width:630px){
+ .vacation .art{width:128px;right:137px;bottom:-9px}
+ .compact-date::before{display:none}
+ .meta .compact-date{order:3;flex-basis:100%}
+ .actions .icon{min-height:40px;width:32px}
+ .actions .outline{width:38px;min-height:38px}
+ .return-date{font-size:12px}
+}
+@media(max-width:410px) and (min-width:355px){
+ .vacation .art{display:block;width:113px;right:121px;bottom:-7px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div class="wrap bar">
+<div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect x="5" y="2" width="28" height="32" rx="8" fill="#10785f" stroke="none"/><path stroke="white" stroke-width="2.7" d="m13 18 4 4 8-9"/><path stroke="#10785f" stroke-width="3" d="M2 10h4M2 18h4M2 26h4"/><path stroke="#ffffff" d="M5 10h3M5 18h3M5 26h3"/></svg>Дневник</div>
+<div class="controls"><button data-do="reset" aria-label="Сбросить демо" title="Сбросить демо"><i data-icon="reset"></i><span>Сбросить демо</span></button><span class="divider"></span><button data-do="help" aria-label="Как это работает" title="Как это работает"><i data-icon="help"></i><span>Как это работает</span></button></div>
+</div></header>
+<main class="wrap">
+<div class="title"><h1>Особые дела</h1><div class="pair">
+<button data-do="calendar" class="outline mobileCal" aria-label="Показать или скрыть календарь" aria-expanded="false" aria-controls="calendar"><i data-icon="calendar"></i></button>
+<button data-do="new" class="primary" aria-label="Добавить дело"><i data-icon="plus"></i><span>Добавить дело</span></button></div></div>
+<div class="layout">
+<section class="panel list" aria-label="Список особых дел">
+<nav class="tabs" aria-label="Тип дела">
+<button data-do="tab" data-key="all">Все <span class="count"></span></button>
+<button data-do="tab" data-key="repeat"><i data-icon="repeat"></i>Повторяющиеся <span class="count"></span></button>
+<button data-do="tab" data-key="once"><i data-icon="clock"></i>Отложенные <span class="count"></span></button>
+</nav>
+<div class="tools">
+<label class="search"><i data-icon="search"></i><input id="query" type="search" placeholder="Найти дело" aria-label="Найти дело"></label>
+<button class="outline" id="filter" data-do="filter" aria-label="Фильтры"><i data-icon="sliders"></i><span>Фильтры</span></button>
+</div>
+<div id="chips"></div>
+<div id="rows"></div>
+</section>
+<aside>
+<section class="panel calendar" id="calendar" aria-label="Календарь появления дел">
+<div class="between"><h2 id="month"></h2><div class="pair">
+<button class="icon" data-do="prev" aria-label="Предыдущий месяц"><i data-icon="left"></i></button>
+<button class="icon" data-do="next" aria-label="Следующий месяц"><i data-icon="right"></i></button>
+</div></div>
+<div class="week"><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span></div>
+<div id="days" class="days"></div>
+<div class="legend"><span><i class="dot"></i>Повторяющиеся</span><span><i class="dot blue"></i>Отложенные</span></div>
+</section>
+<section class="vacation">
+<h2>Пауза на отпуск</h2>
+<p>Приостановите сразу несколько повторов до нужной даты.</p>
+<button data-do="vacation"><i data-icon="pause"></i>Настроить паузу</button>
+<svg class="art" viewBox="0 0 360 202" aria-hidden="true">
+<defs>
+<linearGradient id="sun" x2="0" y2="1"><stop stop-color="#f8cb78"/><stop offset="1" stop-color="#ffe2a0"/></linearGradient>
+<g id="fir"><path d="M0 0L-5 15 -2 14 -8 25 -4 24 -11 37 -2 35 -2 42 2 42 2 35 11 37 4 24 8 25 2 14 5 15Z"/></g>
+</defs>
+<circle fill="url(#sun)" cx="304" cy="99" r="28"/>
+<path fill="white" opacity=".8" d="M268 96q3-5 9-5 6-14 20-5 7-2 11 6l12 4ZM200 114q4-6 10-5 7-12 18-3 5-1 8 4l13 4Z"/>
+<path fill="#b5decc" d="M137 202L235 131 248 135 289 111 301 113 347 84 375 91V202Z"/>
+<path fill="#90cbb6" d="M118 202Q235 110 252 126T302 131L360 104V202Z"/>
+<path fill="#65b49b" d="M164 202Q217 152 269 150T360 115V202Z"/>
+<path fill="#469980" d="M71 202Q230 169 270 166T360 141V202Z"/>
+<path fill="#237e69" d="M116 202Q201 170 264 182T360 163V202Z"/>
+<path fill="#146653" d="M164 202Q287 202 360 143V202Z"/>
+<g fill="#328a71"><use href="#fir" transform="translate(255 129) scale(.8)"/><use href="#fir" transform="translate(274 144) scale(.55)"/><use href="#fir" transform="translate(241 141) scale(.65)"/></g>
+<g fill="#176b58"><use href="#fir" transform="translate(314 117) scale(1.35)"/><use href="#fir" transform="translate(296 137) scale(.92)"/></g>
+<g fill="#0d584b"><use href="#fir" transform="translate(341 96) scale(1.93)"/><use href="#fir" transform="translate(361 123) scale(1.35)"/></g>
+<path d="M187 85c36 6 62-42 37-41s4 51 60 3" fill="none" stroke="#549a88" stroke-width="1.5" stroke-dasharray="4 5"/>
+<g transform="translate(278 28) rotate(-12)"><path fill="#fff" stroke="#277f68" stroke-width="1.5" d="M0 8 48 0 29 30 18 18Z"/><path fill="#7abda8" stroke="#277f68" stroke-width="1.5" d="M18 18 48 0 13 15 11 26Z"/></g>
+</svg>
+</section>
+</aside>
+</div>
+</main>
+<dialog id="modal" aria-labelledby="modalName"><form id="form"></form></dialog>
+<div id="toast" role="status" hidden><span></span><button data-do="undo">Отменить</button></div>
+<script>
+'use strict';
+const $=q=>document.querySelector(q), $$=q=>[...document.querySelectorAll(q)];
+const paths={
+repeat:'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3',
+clock:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 6v6l4 2',
+pause:'M8 5v14M16 5v14',play:'M6 4v16l13-8Z',more:'M5 12h.01M12 12h.01M19 12h.01',
+plus:'M5 12h14M12 5v14',close:'M6 6l12 12M6 18 18 6',left:'M15 6l-6 6 6 6',right:'M9 6l6 6-6 6',
+calendar:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM3 10h18M8 3v4M16 3v4M8 14h2M8 17h2M14 14h2',
+move:'M11 21H5q-2 0-2-2V7q0-2 2-2h14q2 0 2 2v5M3 10h18M8 3v4M16 3v4M14 18h8m-3-3 3 3-3 3',
+search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5',
+sliders:'M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
+reset:'M3 4v6h6M3.3 10a9 9 0 1 1 .5 6',
+help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 2.83q-1 .4-1 2.17M12 17h.01',
+sprout:'M5 21h14M12 21v-5q0-10 9-12 1 10-9 10ZM12 17Q10 7 2 9q0 8 10 8',
+plane:'M21 3q1 1-1 4l-5 5 2 8-2 2-4-7-5 4v3l-2-2-2-2h3l4-5-7-4 2-2 8 2 5-5q3-2 4-1Z',
+report:'M14 2H6a2 2 0 0 0-2 2v16q0 2 2 2h12q2 0 2-2V8ZM14 2v6h6M8 17v-3m4 3v-6m4 6v-4',
+wallet:'M20 9V7H5a2 2 0 0 1-.5-4L17 2v5M3 5v14q0 2 2 2h15v-4M22 11h-6a3 3 0 1 0 0 6h6ZM17 14h.1',
+gym:'M8 8l8 8M9 2l2 2-7 7-2-2ZM20 13l2 2-7 7-2-2ZM4 4l1 1m14 14 1 1',
+book:'M12 6q-4-3-10-2v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15',
+gift:'M3 9h18v4H3ZM5 13v8h14v-8M12 9v12M12 9C-1 6 9-3 12 9c13-3 3-12 0 0Z',
+home:'M3 11l9-8 9 8v9H3ZM10 20v-6h4v6',
+edit:'M15 5l4 4M4 16 17 3q1-1 2 0l2 2q1 1 0 2L8 20l-5 1Z',
+trash:'M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7',
+bag:'M4 7h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V9q0-2 2-2ZM8 7V4h8v3M2 12q10 4 20 0M12 13v3'
+};
+function icon(k){return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'" '+(k==='more'||k==='pause'?'style="stroke-width:3"':'')+'/></svg>'}
+$$('[data-icon]').forEach(n=>n.outerHTML=icon(n.dataset.icon));
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+
+const today='2026-10-14', ms=86400000;
+const date=s=>new Date(s+'T00:00:00Z'), iso=d=>d.toISOString().slice(0,10);
+const add=(s,n)=>iso(new Date(+date(s)+n*ms));
+const tomorrow=add(today,1);
+const fmt=(s,options)=>date(s).toLocaleDateString('ru-RU',{timeZone:'UTC',...options});
+const dayText=s=>fmt(s,{day:'numeric',month:'long',...(s.slice(0,4)!==today.slice(0,4)?{year:'numeric'}:{})});
+const weekday=s=>(date(s).getUTCDay()+6)%7;
+const weekdays=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+const groups={
+ 'Дом':['home','#e0f5e9','#148356'],
+ 'Поездки':['plane','#e5efff','#3669c9'],
+ 'Работа':['report','#efeafe','#7755c4'],
+ 'Финансы':['wallet','#fff0db','#b96c13'],
+ 'Здоровье':['gym','#fce6e6','#bb5257'],
+ 'Личное':['book','#e2f3f5','#1f7e8d']
+};
+const sample=[
+ {id:1,title:'Полить растения',group:'Дом',pic:'sprout',rule:'days',n:3,start:today},
+ {id:2,title:'Забронировать отель',group:'Поездки',rule:'once',start:today,time:'14:00'},
+ {id:3,title:'Отправить отчёт',group:'Работа',rule:'week',days:[3],start:tomorrow},
+ {id:4,title:'Оплатить интернет',group:'Финансы',rule:'once',start:tomorrow,time:'18:00'},
+ {id:5,title:'Тренировка в зале',group:'Здоровье',rule:'week',days:[0,4],start:add(today,2)},
+ {id:6,title:'Купить подарок Саше',group:'Личное',pic:'gift',rule:'once',start:add(today,3),time:'12:00'},
+ {id:7,title:'Передать показания счётчиков',group:'Дом',rule:'month',start:'2026-10-23'},
+ {id:8,title:'Купить билеты на поезд',group:'Поездки',rule:'once',start:'2026-10-26',time:'09:30'},
+ {id:9,title:'Занятие английским',group:'Личное',rule:'week',days:[1,3],start:today,pause:'2026-10-27'}
+];
+const copy=x=>JSON.parse(JSON.stringify(x));
+let tasks=copy(sample), tab='all',group='',status='',selected='',month=today.slice(0,7)+'-01',undoState,timer;
+const type=t=>t.rule==='once'?'once':'repeat';
+const activeFrom=t=>t.pause && t.pause>t.start?t.pause:t.start;
+function occurs(t,s){
+ if(t.pause==='off'||s<activeFrom(t))return false;
+ switch(t.rule){
+  case 'once':return s===t.start;
+  case 'days':return ((date(s)-date(activeFrom(t)))/ms)%t.n===0;
+  case 'week':return t.days.includes(weekday(s));
+  case 'month':return s.slice(8)===t.start.slice(8);
+  case 'year':return s.slice(5)===t.start.slice(5)
+ }
+}
+function nextDates(t,limit=1){
+ if(t.pause==='off')return [];
+ const result=[];
+ let s=activeFrom(t);
+ if(t.rule==='once')return [s];
+ for(let i=0;i<limit*3000&&result.length<limit;i++){
+  if(occurs(t,s))result.push(s);
+  if(t.rule==='days')s=add(s,t.n);
+  else if(t.rule==='year'){
+   let y=+s.slice(0,4)+1;
+   while(iso(date(y+s.slice(4)))!==y+s.slice(4))y++;
+   s=y+s.slice(4);
+  }else s=add(s,1)
+ }
+ return result
+}
+function ruleText(t){
+ switch(t.rule){
+  case 'days':return t.n===1?'Каждый день':t.n<5?`Каждые ${t.n} дня`:`Раз в ${t.n} дн.`;
+  case 'week':return t.days.length===1?['По понедельникам','По вторникам','По средам','По четвергам','По пятницам','По субботам','По воскресеньям'][t.days[0]]:t.days.map(i=>weekdays[i]).join(', ');
+  case 'month':return `Ежемесячно, ${+t.start.slice(8)}-го`;
+  case 'year':return 'Ежегодно, '+fmt(t.start,{day:'numeric',month:'long'});
+  case 'once':return t.time?'В '+t.time:'Без времени';
+ }
+}
+const pausedText=t=>t.pause==='off'?'На паузе':'Пауза до '+dayText(t.pause);
+const modal=$('#modal'),form=$('#form'),query=$('#query'),toast=$('#toast');
+const btn=(action,body,cls='',attrs='')=>`<button type="button" class="${cls}" data-do="${action}" ${attrs}>${body}</button>`;
+function row(t,d,later){
+ const [pic,bg,fg]=groups[t.group],kind=type(t),name=esc(t.title);
+ const [action,symbol,label]=t.pause?['resume','play','Возобновить']:kind==='repeat'?['pause','pause','Пауза']:['move','move','Перенести'];
+ const short=later?`<span class="compact-date">${dayText(d)}</span>`:'';
+ return `<div class="row ${t.pause?'paused':''}" data-id="${t.id}">
+ ${btn('edit',`<span class="tile" style="--bg:${bg};--fg:${fg}">${icon(t.pic||pic)}</span>
+ <span class="copy"><span class="name">${name}</span>
+ <span class="meta"><span class="${kind}">${icon(t.pause?'pause':kind==='repeat'?'repeat':'clock')}${t.pause?pausedText(t):ruleText(t)}</span>${short}<i></i><span>${t.group}</span></span>
+ ${t.pause&&t.pause!=='off'&&t.pause!==d?`<span class="return-date">Следующий повтор — ${dayText(d)}</span>`:''}</span>`,'detail',`title="Редактировать дело"`)}
+ ${later?`<span class="next">${dayText(d)}</span>`:''}
+ <div class="actions">
+ ${btn(action,`${icon(symbol)}<span>${label}</span>`,'outline '+action,`title="${label}" aria-label="${label} — ${name}"`)}
+ ${btn('more',icon('more'),'icon',`title="Другие действия" aria-label="Другие действия — ${name}"`)}
+ </div></div>`
+}
+const filterNames={active:'Без паузы',paused:'На паузе'};
+function render(){
+ const q=query.value.trim().toLowerCase();
+ const pool=tasks.filter(t=>(!group||group===t.group)&&(!status||(status==='paused')===!!t.pause)&&t.title.toLowerCase().includes(q)&&(!selected||occurs(t,selected)));
+ $$('.tabs button').forEach(b=>{
+  b.setAttribute('aria-pressed',b.dataset.key===tab);
+  b.querySelector('.count').textContent=pool.filter(t=>b.dataset.key==='all'||type(t)===b.dataset.key).length
+ });
+ $('#filter').classList.toggle('active',!!(group||status));
+ $('#chips').innerHTML=[['date',selected&&dayText(selected)],['group',group],['status',filterNames[status]]].map(([key,label])=>label?btn('clear',label+icon('close'),' ',`data-key="${key}" aria-label="Снять фильтр ${label}"`):'').join('');
+ const visible=pool.filter(t=>tab==='all'||type(t)===tab).map(t=>({t,d:selected||nextDates(t)[0]||'9999-12-31'}))
+ .sort((a,b)=>(a.d+(a.t.time||'')).localeCompare(b.d+(b.t.time||''),'en'));
+ const sections=selected?[[dayText(selected),'',()=>true]]:[
+ ['Сегодня',dayText(today),({t,d})=>!t.pause&&d===today],
+ ['Завтра',dayText(tomorrow),({t,d})=>!t.pause&&d===tomorrow],
+ ['Позже','',({t,d})=>!t.pause&&d>tomorrow],
+ ['На паузе','',({t})=>t.pause]];
+ $('#rows').innerHTML=sections.map(([title,sub,test])=>{
+  const items=visible.filter(test);
+  return items.length?`<section><h2 class="section-title">${title}<small>${sub}</small></h2>${items.map(({t,d})=>row(t,d,title==='Позже')).join('')}</section>`:''
+ }).join('')||`<div class="empty">${icon('search')}<p>${selected?'На этот день дел не найдено':'Дел не найдено'}</p>${btn('clearAll','Показать все','outline')}</div>`;
+ renderCalendar();
+}
+function renderCalendar(){
+ const label=fmt(month,{month:'long',year:'numeric'}).replace(/\s*г\.$/,'');
+ $('#month').textContent=label[0].toUpperCase()+label.slice(1);
+ $('[data-do=prev]').disabled=month.slice(0,7)<=today.slice(0,7);
+ $('[data-do=next]').disabled=month>='2099-12-01';
+ const first=add(month,-weekday(month)),end=add(shiftMonth(1),-1);
+ const cells=Math.ceil((weekday(month)+date(end).getUTCDate())/7)*7;
+ $('#days').innerHTML=Array.from({length:cells},(_,i)=>{
+  const d=add(first,i),outside=d<month||d>end;
+  const items=outside?[]:tasks.filter(t=>occurs(t,d));
+  const dots=['repeat','once'].map(k=>items.some(t=>type(t)===k)?`<i class="dot ${k==='once'?'blue':''}"></i>`:'').join('');
+  const hint=dayText(d)+(d===today?', сегодня':'')+(d>=today?' · дел на этот день — '+items.length:'');
+  return btn('day',`${+d.slice(8)}<span class="marks">${dots}</span>`,d===today?'today':outside?'outside':'',`data-key="${d}" title="${hint}" aria-label="${hint}" aria-pressed="${selected===d}" ${d<today||outside?'disabled':''}`)
+ }).join('')
+}
+function shiftMonth(n){const dt=date(month);dt.setUTCMonth(dt.getUTCMonth()+n);return iso(dt)}
+function clearAll(){
+ tab='all';group='';status='';selected='';query.value='';month=today.slice(0,7)+'-01';
+}
+function snapshot(){return {tasks:copy(tasks),tab,group,status,selected,month,q:query.value}}
+function change(message,fn){
+ undoState=snapshot();
+ fn();
+ if(modal.open)modal.close();
+ render();
+ clearTimeout(timer);
+ toast.querySelector('span').textContent=message;
+ toast.hidden=false;
+ timer=setTimeout(()=>toast.hidden=true,8000)
+}
+function update(t,message){
+ change(message,()=>{tasks=tasks.map(x=>x.id===t.id?t:x)})
+}
+function show(title,html,submit='',save,extra='',danger=false){
+ form.innerHTML=`<div class="heading"><h2 id="modalName">${esc(title)}</h2>${btn('cancel',icon('close'),'icon','aria-label="Закрыть"')}</div>
+ ${html}<div id="error" role="alert"></div>${submit?`<div class="foot">${extra||btn('cancel','Отмена')}<button type="submit" class="primary ${danger?'danger':''}">${submit}</button></div>`:''}`;
+ form.onsubmit=e=>{e.preventDefault();if(save)save()};
+ if(!modal.open)modal.showModal();
+ modal.scrollTop=0;
+}
+const options=(values,current)=>Object.entries(values).map(([v,label])=>`<option value="${v}" ${v===current?'selected':''}>${label}</option>`).join('');
+const groupMap=Object.fromEntries(Object.keys(groups).map(g=>[g,g]));
+const field=(label,content)=>`<label class="field">${label}${content}</label>`;
+const dateInput=(id,value,min=today)=>`<input id="${id}" required type="date" min="${min}" max="2099-12-31" value="${value}">`;
+const hint=body=>`<p class="hint">${body}</p>`;
+const quick=(id,choices)=>`<div class="quick">${choices.map(([label,day])=>btn('quick',label,'',`data-target="${id}" data-key="${day}"`)).join('')}</div>`;
+function filters(){
+ show('Фильтры',field('Группа',`<select id="group">${options({'':'Все группы',...groupMap},group)}</select>`)+field('Состояние',`<select id="state">${options({'':'Все дела',...filterNames},status)}</select>`),'Применить',()=>{
+  group=$('#group').value;status=$('#state').value;
+  modal.close();render()
+ },btn('resetFilters','Сбросить'))
+}
+
+function move(t){
+ show('Перенести дело',`<strong>${esc(t.title)}</strong>`+hint('Сейчас появление запланировано на '+dayText(t.start)+(t.time?' в '+t.time:'')+'.')+
+ quick('when',[['Сегодня',today],['Завтра',tomorrow],['На неделю позже',add(t.start,7)]])+
+ `<div class="pair fields" style="margin-top:16px">${field('Дата появления',dateInput('when',t.start))}${field('Время',`<input type="time" id="time" value="${t.time||''}">`)}</div>`+
+ hint('В выбранный день дело появится в группе «'+t.group+'». Дедлайн не изменится.'),'Перенести',()=>{
+ const start=$('#when').value,time=$('#time').value;
+ update({...t,start,time},'Перенесено на '+dayText(start)+(time?' в '+time:''))
+ })
+}
+function pause(t){
+ const list=t?[t]:tasks.filter(x=>type(x)==='repeat'&&!x.pause);
+ if(!list.length){show('Пауза на отпуск',hint('Сейчас нет активных повторов.'));return}
+ const until=t?.pause&&t.pause!=='off'?t.pause:add(today,7);
+ const items=t?`<strong>${esc(t.title)}</strong>`:
+ `<div class="selectline">Повторы ${btn('checkAll','Выбрать все')}</div>`+
+ list.map(x=>`<label class="check"><input type="checkbox" name="task" value="${x.id}">${esc(x.title)}</label>`).join('');
+ show(t?(t.pause?'Изменить паузу':'Приостановить повтор'):'Пауза на отпуск',items+
+ `<div id="limit">${field('Возобновить с даты',dateInput('until',until,tomorrow))}
+ ${quick('until',[['Завтра',tomorrow],['Через неделю',add(today,7)],['Через 2 недели',add(today,14)]])}</div>`+
+ (t?`<label class="check"><input type="checkbox" id="off" ${t.pause==='off'?'checked':''}>До ручного включения</label>`:'')+
+ '<div class="preview" id="preview" aria-live="polite"></div>'+hint('Уже созданные дела останутся в своих группах.'),t?.pause?'Сохранить':'Приостановить',()=>{
+  const chosen=checked(),p=when();
+  if(!chosen.length){$('#error').textContent='Выберите хотя бы одно дело.';return}
+  change(p==='off'?'Повтор отключён':'Пауза до '+dayText(p),()=>chosen.forEach(x=>x.pause=p))
+ });
+ function checked(){return t?[t]:list.filter(x=>$(`input[value="${x.id}"]`).checked)}
+ function when(){return $('#off')?.checked?'off':$('#until').value}
+ function preview(){
+  const p=when(),chosen=checked();
+  $('#limit').hidden=p==='off';$('#until').disabled=p==='off';
+  if(!t)$('[data-do=checkAll]').textContent=chosen.length===list.length?'Снять выбор':'Выбрать все';
+  $('#preview').textContent='';
+  if(!chosen.length){$('#preview').textContent='Выберите дела, которые можно пропустить на время отпуска.';return}
+  if(p==='off'){$('#preview').textContent='Новые дела не появятся, пока вы не включите повтор.';return}
+  if(!$('#until').validity.valid)return;
+  $('#preview').innerHTML='<b>Первое появление после паузы</b>'+chosen.map(x=>`<div>${esc(x.title)} — ${dayText(nextDates({...x,pause:p})[0])}</div>`).join('')
+ }
+ form.oninput=preview;
+ preview()
+}
+function editor(t){
+ const item=t?copy(t):{title:'',group:group||'Личное',rule:tab==='once'?'once':'week',start:selected||tomorrow};
+ const rules={once:'Один раз',days:'Интервал в днях',week:'По дням недели',month:'Ежемесячно',year:'Ежегодно'};
+ show(t?'Изменить дело':'Новое дело',
+ field('Название',`<input id="name" required maxlength="120" placeholder="Например, отправить отчёт" value="${esc(item.title)}">`)+
+ field('Группа',`<select id="group">${options(groupMap,item.group)}</select>`)+
+ field('Как часто добавлять дело',`<select id="rule">${options(rules,item.rule)}</select>`)+
+ `<div id="ruleFields"></div><div class="preview" id="preview" aria-live="polite"></div>`,
+ t?'Сохранить':'Добавить дело',()=>{
+  const x=draft();
+  if(!x.title){$('#error').textContent='Введите название дела.';$('#name').focus();return}
+  if(x.rule==='week'&&!x.days.length){$('#error').textContent='Выберите хотя бы один день недели.';return}
+  if(t)update(x,'Изменения сохранены');
+  else change('Дело добавлено',()=>{tasks.push(x);clearAll();month=x.start.slice(0,7)+'-01'})
+ });
+ const rule=$('#rule');
+ function fields(){
+  const s=$('#start')?.value||item.start;
+  let html=`<div class="pair fields">${field(rule.value==='once'?'Дата появления':rule.value==='month'||rule.value==='year'?'Первое появление':'Начать с',dateInput('start',s))}`;
+  if(rule.value==='once')html+=field('Время',`<input type="time" id="time" value="${item.time||''}">`);
+  if(rule.value==='days')html+=field('Каждые N дней',`<input type="number" id="interval" min="1" max="365" required value="${item.n||1}">`);
+  if(rule.value==='week')html+='</div><div class="quick" aria-label="Дни недели">'+weekdays.map((day,i)=>btn('weekday',day,'',`data-key="${i}" aria-pressed="${(item.days||[weekday(s)]).includes(i)}"`)).join('');
+  $('#ruleFields').innerHTML=html+'</div>';
+  preview()
+ }
+ function draft(){
+  const x={id:t?.id||Math.max(0,...tasks.map(y=>y.id))+1,title:$('#name').value.trim(),group:$('#group').value,rule:rule.value,start:$('#start').value};
+  if(t?.pic&&t.group===x.group)x.pic=t.pic;
+  if(x.rule==='week')x.days=$$('[data-do=weekday][aria-pressed=true]').map(b=>+b.dataset.key);
+  if(x.rule==='days')x.n=+$('#interval').value;
+  if(x.rule==='once')x.time=$('#time').value;
+  else if(item.pause)x.pause=item.pause;
+  return x
+ }
+ function preview(){
+  const box=$('#preview');
+  if(!$('#start').validity.valid||$('#interval')&&!$('#interval').validity.valid){box.textContent='Проверьте параметры расписания.';return}
+  const x=draft();
+  if(x.rule==='week'&&!x.days.length){box.textContent='Выберите дни недели.';return}
+  box.textContent=x.pause==='off'?'Повтор на паузе до ручного включения.':
+   (x.rule==='once'?'Появится в группе «'+x.group+'» ':'Ближайшие даты — ')+nextDates(x,3).map(dayText).join(', ')+(x.time?' в '+x.time:'')
+ }
+ rule.onchange=fields;
+ form.oninput=e=>{if(e.target!==rule)preview()};
+ fields();$('#name').focus()
+}
+function more(t){
+ show(t.title,`<div class="stacked">${btn('edit',icon('edit')+'Редактировать')}${type(t)==='once'?btn('move',icon('move')+'Перенести'):btn('pause',icon('pause')+(t.pause?'Изменить паузу':'Приостановить повтор'))}${btn('remove',icon('trash')+'Удалить','danger')}</div>`)
+}
+function help(){
+ show('Как это работает',`<div class="prose">
+ <p>В этом примере сегодня 14 октября 2026 года. Изменения действуют до перезагрузки страницы и не затрагивают ваш дневник.</p>
+ <h3>Когда появится дело</h3><p>В списке каждое дело показано один раз по ближайшей дате появления. Выберите день в календаре, чтобы увидеть все повторы и отложенные дела на эту дату. Точки показывают полное расписание, включая скрытые фильтрами дела.</p>
+ <h3>Повторяющиеся дела</h3><p>Каждый повтор создаёт новое дело в группе. «Пауза» останавливает будущие повторы. При возобновлении сохраняются дни недели и числа месяца. Интервал в днях отсчитывается заново с даты возобновления.</p>
+ <h3>Отложенные дела</h3><p>Дело перейдёт в группу один раз. Нажмите «Перенести», чтобы изменить момент появления. Это отдельная дата, она не задаёт срок выполнения.</p>
+ <h3>Как изменить расписание</h3><p>Нажмите на название дела. Редактор покажет ближайшие даты ещё до сохранения.</p></div>`, 'Понятно',()=>modal.close(),'<span></span>')
+}
+let current;
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button[data-do]');
+ if(!b)return;
+ const {key,do:action}=b.dataset;
+ const row=b.closest('[data-id]');
+ if(row)current=tasks.find(t=>t.id===+row.dataset.id);
+ const t=current;
+ switch(action){
+  case 'calendar':{const open=$('aside').classList.toggle('open');b.setAttribute('aria-expanded',open);return}
+  case 'tab':tab=key;break;
+  case 'prev':case 'next':month=shiftMonth(action==='prev'?-1:1);renderCalendar();return;
+  case 'day':selected=selected===key?'':key;break;
+  case 'clearAll':clearAll();break;
+  case 'clear':if(key==='date')selected='';if(key==='group')group='';if(key==='status')status='';break;
+  case 'filter':filters();return;
+  case 'resetFilters':group='';status='';modal.close();break;
+  case 'cancel':modal.close();return;
+  case 'help':help();return;
+  case 'reset':show('Сбросить демо?',hint('Все примеры вернутся к исходному расписанию.'),'Сбросить',()=>change('Демо сброшено',()=>{tasks=copy(sample);clearAll()}));return;
+  case 'new':editor();return;
+  case 'edit':editor(t);return;
+  case 'more':more(t);return;
+  case 'move':move(t);return;
+  case 'vacation':pause();return;
+  case 'pause':pause(t);return;
+  case 'resume':{const x={...t,pause:'',start:t.start>today?t.start:today};update(x,'Ближайший повтор — '+dayText(nextDates(x)[0]));return}
+  case 'remove':show('Удалить дело?',hint('«'+esc(t.title)+'» исчезнет из расписания. Уже созданные дела сохранятся.'),'Удалить',()=>change('Дело удалено',()=>tasks=tasks.filter(x=>x.id!==t.id)),'',true);return;
+  case 'quick':{const el=$('#'+b.dataset.target);el.value=key;el.dispatchEvent(new Event('input',{bubbles:true}));return}
+  case 'weekday':b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true');form.dispatchEvent(new Event('input'));return;
+  case 'checkAll':{const inputs=$$('input[name=task]'),check=inputs.some(i=>!i.checked);inputs.forEach(i=>i.checked=check);form.dispatchEvent(new Event('input'));return}
+  case 'undo':if(!undoState)return;
+   ({tasks,tab,group,status,selected,month}=undoState);query.value=undoState.q;undoState=null;toast.hidden=true;break;
+ }
+ render();
+ if(action==='day')$(`[data-do=day][data-key="${key}"]`).focus({preventScroll:true})
+});
+modal.addEventListener('close',()=>{form.oninput=null});
+modal.addEventListener('click',e=>{if(e.target===modal)modal.close()});
+query.addEventListener('input',render);
+render();
+
+</script>
+</body>
+</html>

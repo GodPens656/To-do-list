@@ -388,6 +388,22 @@ class BackupTests:
         self.assertEqual(events, [('upload', True), ('upload', True), ('backup', False)])
         self.assertEqual(self.cloud.upload_status(), (False, False))
 
+    def test_failed_background_upload_checks_connectivity_before_finishing(self):
+        self.cloud.set_upload_unavailable_callback(Mock())
+        self.cloud._check_automatic_backup = Mock()
+        for reachable in (True, False):
+            with self.subTest(reachable=reachable):
+                self.cloud.connect = True
+                self.cloud.upload = Mock(return_value=False)
+                self.cloud.check_connect = Mock(return_value=reachable)
+                self.cloud.request_upload("user_password")
+                with patch.object(self.cloud._upload_cv, "wait", side_effect=[None, SystemExit]):
+                    with self.assertRaises(SystemExit):
+                        self.cloud._upload_worker()
+                self.cloud.check_connect.assert_called_once_with()
+                self.assertEqual(self.cloud.connect, reachable)
+                self.assertEqual(self.cloud.upload_status(), (False, False))
+
     def test_login_wakes_worker(self):
         with patch.object(self.cloud._upload_cv, 'notify') as notify:
             self.cloud.write_user_data_text('user_password~~user~~password')

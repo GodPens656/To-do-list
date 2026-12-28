@@ -281,7 +281,7 @@ class Backend(OrderingMixin):
     def saveB(self, name, group_id='default', is_repeat=False, created_date=None,
               deadline=None, priority='Неважно', info_type='created_date', attachments=None,
               collapse=False, reminder=False, execution_start=None, execution_end=None,
-              schedule_origin=None, subtasks=None):
+              schedule_origin=None, subtasks=None, task_icon="", task_icon_color=""):
         """Сохраняет дело. is_repeat=True помечает дело как автоматически
         добавленное из ежедневного (повторяющегося) правила — это позволяет
         фронтенду отрисовывать такие дела отдельным блоком, отделённым
@@ -294,7 +294,8 @@ class Backend(OrderingMixin):
             name, group_id, is_repeat=is_repeat, created_date=created_date, deadline=deadline,
             priority=priority, info_type=info_type, attachments=attachments, collapse=collapse,
             reminder=reminder, execution_start=execution_start, execution_end=execution_end,
-            schedule_origin=schedule_origin, subtasks=subtasks,
+            schedule_origin=schedule_origin, subtasks=subtasks, task_icon=task_icon,
+            task_icon_color=task_icon_color,
         )
         data["tasks"].append(task)
         self._save(data, undoable=not is_repeat)
@@ -303,7 +304,7 @@ class Backend(OrderingMixin):
     def _new_task_record(self, name, group_id, *, is_repeat=False, created_date=None,
                          deadline=None, priority='Неважно', info_type='created_date', attachments=None,
                          collapse=False, reminder=False, execution_start=None, execution_end=None,
-                         schedule_origin=None, subtasks=None):
+                         schedule_origin=None, subtasks=None, task_icon="", task_icon_color=""):
         task = {
             "id": uuid.uuid4().hex,
             "name": name.replace('\n', '{N}'),
@@ -320,6 +321,10 @@ class Backend(OrderingMixin):
             "collapse": should_collapse_task(name, collapse),
             "reminder": bool(reminder),
         }
+        if task_icon:
+            task["task_icon"] = task_icon
+            if task_icon_color:
+                task["task_icon_color"] = task_icon_color
         if subtasks:
             task["subtasks"] = normalize_subtasks(subtasks)
         if schedule_origin:
@@ -456,6 +461,8 @@ class Backend(OrderingMixin):
                 'name': group.get('name', ''),
                 'id': group.get('id'),
                 'type': group.get('type', 'tasks'),
+                'group_icon': group.get('group_icon') if isinstance(group.get('group_icon'), str) else '',
+                'group_icon_color': group.get('group_icon_color') if isinstance(group.get('group_icon_color'), str) else '',
                 'note_count': len(group.get('notes', [])),
                 'is_shared': bool(group.get('shared_group')),
                 'shared_name': (group.get('shared_group') or {}).get('name', ''),
@@ -573,7 +580,8 @@ class Backend(OrderingMixin):
         if changed:
             self._save(data, undoable=False)
 
-    def create_group(self, name, split_by_dates=True, show_created_date=True, group_type='tasks'):
+    def create_group(self, name, split_by_dates=True, show_created_date=True, group_type='tasks',
+                     group_icon="", group_icon_color=""):
         if text_length_error(name, MAX_GROUP_NAME_LENGTH):
             return None
         name = name.strip()
@@ -585,6 +593,8 @@ class Backend(OrderingMixin):
             "id": group_id,
             "name": name,
             "type": group_type,
+            "group_icon": group_icon,
+            "group_icon_color": group_icon_color if group_icon else "",
             **({"notes": []} if group_type == 'notes' else {}),
             "split_by_dates": bool(split_by_dates),
             "show_created_date": bool(show_created_date),
@@ -648,19 +658,28 @@ class Backend(OrderingMixin):
         return False
 
     def rename_group(self, group_id, name):
-        if text_length_error(name, MAX_GROUP_NAME_LENGTH):
-            return False
-        name = name.strip()
-        if not name or '|' in name or '---' in name:
-            return False
+        return self.edit_group(group_id, name=name)
+
+    def edit_group(self, group_id, name=None, group_icon=None, group_icon_color=""):
+        if name is not None:
+            if text_length_error(name, MAX_GROUP_NAME_LENGTH):
+                return False
+            name = name.strip()
+            if not name or '|' in name or '---' in name:
+                return False
         data = self._load()
         for group in data["groups"]:
             if group.get("id") == group_id:
-                if group.get("shared_group"):
-                    return False
-                group["name"] = name
-        self._save(data)
-        return True
+                if name is not None:
+                    if group.get("shared_group"):
+                        return False
+                    group["name"] = name
+                if group_icon is not None:
+                    group["group_icon"] = group_icon
+                    group["group_icon_color"] = group_icon_color if group_icon else ""
+                self._save(data)
+                return True
+        return False
 
     def delete_group(self, group_id):
         """Удаляет группу вместе с её обычными делами."""

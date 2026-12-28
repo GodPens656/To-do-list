@@ -11,6 +11,9 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.sun.jna.Native
+import com.sun.jna.Platform
+import com.sun.jna.platform.win32.Advapi32Util
+import com.sun.jna.platform.win32.WinReg
 import com.sun.jna.platform.win32.COM.COMException
 import diary.app.generated.resources.Res
 import kotlinx.coroutines.Dispatchers
@@ -36,12 +39,13 @@ import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 import kotlin.time.Clock
-import kotlin.time.Instant
 
 fun main() = application {
     val platform = remember { DesktopDiary() }
@@ -61,7 +65,7 @@ fun main() = application {
                 if (event.key == Key.Escape && event.type == KeyEventType.KeyUp && back != null) { back(); true } else false
             }) {
             DisposableEffect(window) {
-                platform.mainWindow = window
+                platform.attachWindow(window)
                 onDispose { platform.detachWindow() }
             }
             DiaryApp(controller, windowAppearance = { DiaryWindowAppearance(window) })
@@ -79,11 +83,19 @@ internal actual fun DiaryBackHandler(platform: DiaryPlatform, enabled: Boolean, 
     }
 }
 
+internal fun desktopProfileRoot(source: File?, overridePath: String?, installedPath: () -> String? = {
+    val key = "Software\\Diary"
+    if (Platform.isWindows() && Advapi32Util.registryValueExists(WinReg.HKEY_CURRENT_USER, key, "DataDir"))
+        Advapi32Util.registryGetStringValue(WinReg.HKEY_CURRENT_USER, key, "DataDir")
+    else null
+}): File = overridePath?.takeIf { it.isNotBlank() }?.let(::File) ?: source
+    ?: installedPath()?.let(::File)?.takeIf { it.isAbsolute }
+    ?: File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "Diary")
+
 private class DesktopDiary : DiaryPlatform {
     override val mobile = false
     private val source = System.getenv("DIARY_SOURCE_DIR")?.let(::File)
-    private val profileRoot = System.getenv("DIARY_DATA_DIR")?.let(::File) ?: source
-        ?: File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "Diary")
+    private val profileRoot = desktopProfileRoot(source, System.getenv("DIARY_DATA_DIR"))
     private var dataRoot = profileRoot
     override val needsSetup = false
     var back: (() -> Unit)? = null
@@ -93,11 +105,11 @@ private class DesktopDiary : DiaryPlatform {
     private val reminderExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "diary-reminders").apply { isDaemon = true }
     }
-    private var reminder: ReminderPlan? = null
+    private val reminderTimer by lazy { DesktopReminderTimer(dataRoot.resolve("settings/reminder-deadline.json")) }
     private var reminderFuture: ScheduledFuture<*>? = null
-    private var reminderTime: Instant? = null
     private var trayIcon: TrayIcon? = null
-    var mainWindow: Frame? = null
+    private var mainWindow: Frame? = null
+    private var waitingForWindow: List<String>? = null
     private var windowsNotifications: WindowsReminderNotifications? = null
 
     @Synchronized
@@ -135,10 +147,8 @@ private class DesktopDiary : DiaryPlatform {
     private fun schedule(plan: ReminderPlan) {
         val now = Clock.System.now()
         val zone = TimeZone.currentSystemDefault()
-        val result = plan.resumeSchedule(now, zone, reminderTime, reminder)
+        val result = reminderTimer.update(plan, now, zone)
         reminderFuture?.cancel(false)
-        reminder = plan
-        reminderTime = result.next
         reminderFuture = result.next?.let { target ->
             // Relative timers can pause during sleep. Recheck wall time after waking.
             val delay = (target - now).inWholeNanoseconds.coerceIn(0, TimeUnit.SECONDS.toNanos(30))
@@ -148,15 +158,19 @@ private class DesktopDiary : DiaryPlatform {
     }
 
     private fun showReminders(messages: List<String>) = EventQueue.invokeLater {
+        val title = "To-do · ${LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))}"
         val body = messages.joinToString("\n")
-        val window = mainWindow ?: return@invokeLater
+        val window = mainWindow ?: run {
+            waitingForWindow = messages
+            return@invokeLater
+        }
         val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
         if (windows) {
             val shown = runCatching {
                 val notifications = windowsNotifications ?: WindowsReminderNotifications(window).also {
                     windowsNotifications = it
                 }
-                notifications.show("To-do", body)
+                notifications.show(title, body)
             }.onFailure { error ->
                 System.err.println("Не удалось показать уведомление Windows: ${error.message}")
             }.getOrDefault(false)
@@ -178,7 +192,7 @@ private class DesktopDiary : DiaryPlatform {
             }
         }, "Дневник").also { SystemTray.getSystemTray().add(it); trayIcon = it }
         val messageType = if (windows) TrayIcon.MessageType.NONE else TrayIcon.MessageType.INFO
-        icon.displayMessage("To-do", body, messageType)
+        icon.displayMessage(title, body, messageType)
     }
 
     override fun testReminder() = showReminders(listOf("Не забывайте о своих делах"))
@@ -304,6 +318,12 @@ private class DesktopDiary : DiaryPlatform {
             source.copyTo(dataRoot.resolve("diary-config.json"), overwrite = true)
         }
         Unit
+    }
+
+    fun attachWindow(window: Frame) {
+        mainWindow = window
+        waitingForWindow?.let { showReminders(it) }
+        waitingForWindow = null
     }
 
     fun detachWindow() {

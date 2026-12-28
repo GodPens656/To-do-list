@@ -231,26 +231,54 @@ val installerOutput = layout.buildDirectory.dir("compose/binaries/main/exe")
 val innoCompiler = providers.gradleProperty("innoSetupCompiler")
     .orElse(providers.environmentVariable("INNO_SETUP_COMPILER")).orElse("ISCC.exe")
 
-tasks.register<Exec>("packageWindowsInstaller") {
-    group = "distribution"
-    description = "Build the Windows installer and updater with Inno Setup."
+val engineOutput = layout.buildDirectory.dir("installer/engine")
+val setupName = diaryVersion.map { "Diary-Compose-$it-x64-Setup.exe" }
+val engine = engineOutput.zip(setupName) { dir, name -> dir.file(name) }
+val buildInstallerEngine by tasks.registering(Exec::class) {
     dependsOn("createDistributable")
     inputs.file(installer)
     inputs.file(repository.file("assets/dnevnik.ico"))
     inputs.dir(appImage)
     inputs.property("version", diaryVersion)
     inputs.property("innoCompiler", innoCompiler)
-    outputs.file(installerOutput.zip(diaryVersion) { directory, version ->
-        directory.file("Diary-Compose-$version-x64-Setup.exe")
-    })
+    outputs.file(engine)
     doFirst {
         val image = appImage.get().asFile
         val longestRelativePath = image.walkTopDown().filter { it.isFile }.maxOf { it.relativeTo(image).path.length }
         commandLine(
             innoCompiler.get(), "/DAppImage=${image.absolutePath}", "/DDiaryImagePathLength=$longestRelativePath",
             "/DDiaryVersion=${diaryVersion.get()}",
-            "/DOutputPath=${installerOutput.get().asFile.absolutePath}",
+            "/DOutputPath=${engineOutput.get().asFile.absolutePath}",
             installer.asFile.absolutePath,
+        )
+    }
+}
+
+tasks.register<Exec>("packageWindowsInstaller") {
+    group = "distribution"
+    description = "Bundle the WPF installer and the Inno Setup engine in one Windows executable."
+    dependsOn(buildInstallerEngine)
+    val ui = layout.projectDirectory.dir("installer")
+    val output = installerOutput.zip(setupName) { dir, name -> dir.file(name) }
+    inputs.files(ui.asFileTree.matching { include("*.cs", "*.xaml", "*.manifest") })
+    inputs.file(repository.file("assets/dnevnik.ico"))
+    inputs.file(engine)
+    outputs.file(output)
+    workingDir(ui)
+    doFirst {
+        val framework = File(System.getenv("SystemRoot"), "Microsoft.NET/Framework64/v4.0.30319")
+        val exe = output.get().asFile
+        exe.parentFile.mkdirs()
+        val version = layout.buildDirectory.file("installer/Version.cs").get().asFile
+        version.writeText("[assembly: System.Reflection.AssemblyVersion(\"${diaryVersion.get()}\")]")
+        commandLine(
+            framework.resolve("csc.exe"), "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
+            "/codepage:65001", "/win32manifest:setup.manifest", "/out:${exe.absolutePath}",
+            "/win32icon:${repository.file("assets/dnevnik.ico").asFile.absolutePath}",
+            "/lib:${framework.resolve("WPF")}", "/r:WindowsBase.dll,PresentationCore.dll,PresentationFramework.dll,System.Xaml.dll",
+            "/resource:${engine.get().asFile.absolutePath},Engine.exe",
+            "/resource:Wizard.xaml",
+            version, "Wizard.cs", "FolderPicker.cs", "Installation.cs",
         )
     }
 }

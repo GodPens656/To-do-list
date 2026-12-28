@@ -12,8 +12,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +48,7 @@ internal object AndroidReminders {
     const val CHANNEL = "diary-reminders"
     private val lock = Mutex()
     private val deadline = MutableStateFlow<Instant?>(null)
+    private var watcher: Job? = null
     private fun store(context: Context) = context.getSharedPreferences(CHANNEL, Context.MODE_PRIVATE)
     private fun pending(context: Context) = PendingIntent.getBroadcast(context, 0,
         Intent(context, ReminderReceiver::class.java).setAction(ACTION), PendingIntent.FLAG_IMMUTABLE)
@@ -65,14 +68,26 @@ internal object AndroidReminders {
         update(context, plan, restoreJob = action != ACTION)
     }
 
-    // While visible, don't wait for an inexact alarm. On returning from sleep the
-    // same deadline is checked immediately, even if Android delayed the broadcast.
-    suspend fun watch(context: Context) {
+    // Keep the timer while the process is alive, including when the activity is
+    // minimized. AlarmManager and the recovery job cover sleep and process death.
+    private suspend fun watch(context: Context) {
         deadline.collectLatest { target ->
             if (target == null) return@collectLatest
             while (target > Clock.System.now()) delay(target - Clock.System.now())
-            recover(context)
+            try {
+                recover(context)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: RuntimeException) {
+                Log.w(CHANNEL, "Could not process reminder timer", error)
+            }
         }
+    }
+
+    suspend fun checkOverdue(context: Context) {
+        // Coroutine delays can pause during device sleep.
+        val target = deadline.value ?: return
+        if (target <= Clock.System.now()) recover(context)
     }
 
     suspend fun recover(context: Context) = lock.withLock {
@@ -94,6 +109,10 @@ internal object AndroidReminders {
 
         // Arm the next reminder before posting, even if the notification channel is blocked.
         deadline.value = result.next
+        if (result.next != null && watcher?.isActive != true) {
+            val app = context.applicationContext
+            watcher = CoroutineScope(Dispatchers.IO).launch { watch(app) }
+        }
         if (restoreJob) ReminderRecoveryService.configure(context, plan.interval.takeIf { result.next != null })
         try {
             schedule(context, result.next)
@@ -129,13 +148,24 @@ internal object AndroidReminders {
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Напоминания Дневника", NotificationManager.IMPORTANCE_DEFAULT))
         val launch = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        // A new tick should alert even if the previous notification is still in the shade.
+        val tag = if (test) null else "reminder-${System.currentTimeMillis()}"
+        if (!test) {
+            try {
+                for (old in manager.activeNotifications) {
+                    if (old.id >= 0 && old.notification.channelId == CHANNEL) manager.cancel(old.tag, old.id)
+                }
+            } catch (error: RuntimeException) {
+                Log.w(CHANNEL, "Could not clear previous reminders", error)
+            }
+        }
         for ((index, text) in messages.withIndex()) {
             val notification = Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_reminder_check).setContentTitle("To-do")
                 .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(launch).setAutoCancel(true).build()
             try {
-                manager.notify(if (test) -1 else index, notification)
+                manager.notify(tag, if (test) -1 else index, notification)
             } catch (error: RuntimeException) {
                 Log.w(CHANNEL, "Could not post reminder", error)
             }

@@ -177,12 +177,13 @@ private fun SpecialTasksSettings(controller: DiaryController, state: DiaryState)
         Triple("postponed", "Отложенные дела", state.postponed),
     )) {
         val repeating = section == "repeat_tasks"
+        val icon = if (repeating) DiarySymbol.REPEAT else DiarySymbol.SCHEDULE
         val row = Modifier.fillMaxWidth().tutorialTarget(if (repeating) Tip.RepeatStart else Tip.PostponedStart)
-        if (separate) DiaryButton(title, row) { controller.open(section) }
+        if (separate) DiaryAction(title, row, icon = icon) { controller.open(section) }
         else {
             var expanded by remember(section) { mutableStateOf(false) }
             Row(row, verticalAlignment = Alignment.CenterVertically) {
-                DiaryButton(title, Modifier.weight(1f)) { expanded = !expanded }
+                DiaryAction(title, Modifier.weight(1f), icon = icon) { expanded = !expanded }
                 DiaryIcon("plusS", "+", "Добавить дело") { controller.editor = EditorData(section, "default") }
             }
             val example = if (repeating) Tip.RepeatCard else Tip.PostponedCard
@@ -234,6 +235,9 @@ private fun Customize(controller: DiaryController, state: DiaryState) {
     var picker by remember { mutableStateOf(false) }
     Choice("Тема приложения", settings.value("theme_style", "chatgpt"), styles) { controller.settings("theme_style", it) }
     Text("Светлый или тёмный вариант выбирается по настройке устройства.", color = colors.muted, style = MaterialTheme.typography.bodySmall)
+    Choice("Новогоднее оформление", settings.value("new_year", "auto"), listOf(
+        "auto" to "Автоматически с декабря по февраль", "on" to "Всегда включено", "off" to "Выключено",
+    )) { controller.settings("new_year", it) }
     HorizontalDivider(color = colors.softBorder)
     Text("Эффект:")
     val effects = listOf("none" to "Нет", "liquid_glass_half" to "Liquid glass 0,5x") +
@@ -304,8 +308,10 @@ private fun Customize(controller: DiaryController, state: DiaryState) {
         DiaryAction("Свой цвет", icon = DiarySymbol.PALETTE) { picker = true }
     }
     HorizontalDivider(color = colors.softBorder)
-    Choice("Шрифт", settings.value("font_family", "default"), listOf("default" to "Системный (по умолчанию)",
-        "PT Sans" to "PT Sans", "PT Serif" to "PT Serif", "Ubuntu" to "Ubuntu", "MonoSpace" to "MonoSpace (regular)")) {
+    Choice("Шрифт", settings.value("font_family", "default"), listOf(
+        "default" to "Системный (по умолчанию)", "Monocraft" to "Minecraft (Monocraft)",
+        "PT Sans" to "PT Sans", "PT Serif" to "PT Serif", "Ubuntu" to "Ubuntu", "MonoSpace" to "Roboto Mono",
+    ), option = { key, title -> Text(title, fontFamily = diaryFontFamily(key)) }) {
         controller.settings("font_family", it)
     }
     Choice("Размер текста", settings.value("font_size", "medium"),
@@ -342,9 +348,9 @@ private fun Notifications(controller: DiaryController, state: DiaryState) {
     SettingSwitch("Режим тишины", quiet) { controller.settings("notification_quiet_enabled", it) }
     if (quiet) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
         Text("Не беспокоить с", Modifier.padding(top = 13.dp))
-        DiaryField(start, { start = formatClockInput(it, start) }, "22:00", Modifier.width(77.dp), numeric = true)
+        DiaryField(start, { start = it }, "22:00", Modifier.width(77.dp), clock = true)
         Text("до", Modifier.padding(top = 13.dp))
-        DiaryField(end, { end = formatClockInput(it, end) }, "08:00", Modifier.width(77.dp), numeric = true)
+        DiaryField(end, { end = it }, "08:00", Modifier.width(77.dp), clock = true)
     }
     if (error.isNotEmpty()) Text(error, color = LocalDiaryColors.current.danger)
     DiaryAction("Сохранить изменения", primary = true, enabled = !controller.busy) {
@@ -504,23 +510,20 @@ private fun GroupsSettings(controller: DiaryController, state: DiaryState, modif
             val open = expanded == group.id
             Column(Modifier.fillMaxWidth().diaryPanel(16)) {
                 Row(Modifier.fillMaxWidth()
-                    .clickable(enabled = !(group.id == "default" && group.isShared), role = Role.Button) {
+                    .clickable(role = Role.Button) {
                         expanded = if (open) null else group.id
                     }.padding(horizontal = 10.dp, vertical = 8.dp).heightIn(min = 46.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(36.dp).background(colors.categoryBackground, RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center) {
-                        MaterialGlyph(if (group.type == "notes") DiarySymbol.NOTES else DiarySymbol.FOLDER_OPEN,
-                            21.dp, colors.categoryIcon)
+                        GroupIcon(group, colors.categoryIcon, colors.categoryBackground)
                     }
                     Column(Modifier.weight(1f)) {
                         Text(group.name, fontWeight = FontWeight.SemiBold, maxLines = 2)
                         if (group.showCompletionCounter) Text(detail, color = colors.muted, style = MaterialTheme.typography.bodySmall)
                     }
                     if (group.isShared) MaterialGlyph(DiarySymbol.LINK, 18.dp, colors.muted)
-                    if (!group.isShared || group.id != "default") {
-                        MaterialGlyph(if (open) DiarySymbol.KEYBOARD_ARROW_UP else DiarySymbol.EXPAND_MORE, 22.dp, colors.muted)
-                    }
+                    MaterialGlyph(if (open) DiarySymbol.KEYBOARD_ARROW_UP else DiarySymbol.EXPAND_MORE, 22.dp, colors.muted)
                 }
                 AnimatedVisibility(open) { GroupQuickActions(controller, group) }
             }
@@ -549,8 +552,10 @@ private fun GroupQuickActions(controller: DiaryController, group: Group) {
         HorizontalDivider(color = colors.softBorder)
         Row(Modifier.fillMaxWidth().padding(vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            GroupAction(if (group.isShared) "Иконка" else "Изменить", DiarySymbol.EDIT, Modifier.weight(1f)) {
+                controller.open("group:${group.id}")
+            }
             if (!group.isShared) {
-                GroupAction("Изменить", DiarySymbol.EDIT, Modifier.weight(1f)) { controller.open("group:${group.id}") }
                 GroupAction("Поделиться", DiarySymbol.LINK, Modifier.weight(1.16f)) { controller.open("share:${group.id}") }
             }
             if (group.id != "default") {
@@ -583,7 +588,7 @@ private fun confirmGroupRemoval(controller: DiaryController, group: Group) {
 @Composable
 internal fun GroupActionsMenu(controller: DiaryController, group: Group, open: Boolean, dismiss: () -> Unit) {
     DropdownMenu(open, dismiss, shape = DiaryMenuShape, containerColor = LocalDiaryColors.current.surface) {
-        if (!group.isShared) MenuAction("Редактировать", DiarySymbol.EDIT) {
+        MenuAction(if (group.isShared) "Изменить иконку" else "Редактировать", DiarySymbol.EDIT) {
             dismiss(); controller.open("group:${group.id}")
         }
         if (group.id != "default") MenuAction(if (group.isShared) "Отключить" else "Удалить", DiarySymbol.DELETE) {
@@ -597,8 +602,21 @@ internal fun GroupActionsMenu(controller: DiaryController, group: Group, open: B
 }
 
 @Composable
+private fun GroupIconRow(icon: String, color: String, change: (String, String) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Значок группы", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        IconPicker(icon, color, changeColor = { change(icon, it) }, group = true) {
+            change(it, if (it.isEmpty()) "" else color)
+        }
+    }
+}
+
+@Composable
 private fun GroupForm(controller: DiaryController, join: Boolean) {
     var name by remember { mutableStateOf("") }
+    var icon by remember { mutableStateOf("") }
+    var color by remember { mutableStateOf("") }
     var type by remember { mutableStateOf("tasks") }
     var password by remember { mutableStateOf("") }
     Text(if (join) "Название общей группы" else "Введите название группы")
@@ -606,12 +624,14 @@ private fun GroupForm(controller: DiaryController, join: Boolean) {
     if (!join) Text("${name.length}/100 символов", style = MaterialTheme.typography.bodySmall, color = LocalDiaryColors.current.muted)
     if (join) DiaryField(password, { password = it }, "Пароль группы", password = true)
     else Choice("Тип", type, listOf("tasks" to "Дела", "notes" to "Заметки"), Modifier.tutorialTarget(Tip.GroupType)) { type = it }
+    if (!join) GroupIconRow(icon, color) { key, tint -> icon = key; color = tint }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DiaryAction(if (join) "Подключиться" else "Создать группу", primary = true,
             enabled = name.isNotBlank() && name.length <= 100 && (!join || password.isNotBlank())) {
             controller.work {
                 if (join) controller.update("group_join", "name" to name, "password" to password)
-                else controller.update("group_create", "name" to name, "type" to type)
+                else controller.update("group_create", "name" to name, "type" to type,
+                    "group_icon" to icon, "group_icon_color" to color)
                 controller.back()
             }
         }
@@ -621,13 +641,24 @@ private fun GroupForm(controller: DiaryController, join: Boolean) {
 
 @Composable
 private fun GroupSettings(controller: DiaryController, group: Group) {
-    var name by remember(group.name) { mutableStateOf(group.name) }
-    Text("Введите новое название группы", style = MaterialTheme.typography.bodyLarge)
-    DiaryField(name, { name = it }, "Название")
-    Text("${name.length}/100 символов", style = MaterialTheme.typography.bodySmall, color = LocalDiaryColors.current.muted)
-    DiaryAction("Сохранить", primary = true, enabled = name.isNotBlank() && name.length <= 100 && name != group.name && !group.isShared) {
+    var name by remember(group.id, group.name) { mutableStateOf(group.name) }
+    var icon by remember(group.id, group.icon) { mutableStateOf(group.icon) }
+    var color by remember(group.id, group.iconColor) { mutableStateOf(group.iconColor) }
+    if (group.isShared) {
+        Text(group.name, style = MaterialTheme.typography.titleMedium)
+        Text("Иконка и цвет изменятся только у вас.", style = MaterialTheme.typography.bodySmall)
+    } else {
+        Text("Название группы", style = MaterialTheme.typography.bodyLarge)
+        DiaryField(name, { name = it }, "Название")
+        Text("${name.length}/100 символов", style = MaterialTheme.typography.bodySmall, color = LocalDiaryColors.current.muted)
+    }
+    GroupIconRow(icon, color) { key, tint -> icon = key; color = tint }
+    val renamed = !group.isShared && name != group.name
+    val changed = renamed || icon != group.icon || color != group.iconColor
+    DiaryAction("Сохранить", primary = true, enabled = changed && (!renamed || name.isNotBlank() && name.length <= 100)) {
         controller.work {
-            controller.update("group_rename", "id" to group.id, "name" to name)
+            controller.update("group_edit", "group_id" to group.id, "name" to name.takeIf { renamed },
+                "group_icon" to icon, "group_icon_color" to color)
             controller.back()
         }
     }

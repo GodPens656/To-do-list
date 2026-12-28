@@ -3,6 +3,10 @@ Subset of the MaterialIcons font distributed with Flutter.
 https://github.com/google/material-design-icons
 Only the glyphs used by Diary are retained.
 
+Material Symbols Rounded by Google, Apache 2.0.
+The task_*.xml icons were converted from the 24px SVGs to vector drawables.
+https://github.com/google/material-design-icons/tree/master/symbols/web
+
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/

@@ -4,6 +4,8 @@ import kotlinx.datetime.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class RemindersTest {
@@ -25,13 +27,36 @@ class RemindersTest {
         val plan = diaryJson.decodeFromString<ReminderPlan>(diaryJson.encodeToString(quiet))
         val due = Instant.parse("2026-12-05T10:00:00Z")
         val now = Instant.parse("2026-12-05T11:05:00Z")
-        val next = Instant.parse("2026-12-05T11:20:00Z")
+        val next = Instant.parse("2026-12-05T11:15:00Z")
         val before = Instant.parse("2026-12-05T09:59:00Z")
         assertEquals(ReminderSchedule(due), plan.resumeSchedule(before, zone, due))
         val recovered = plan.resumeSchedule(now, zone, due)
         assertEquals(ReminderSchedule(next, deliver = true), recovered)
         assertEquals(ReminderSchedule(next), plan.resumeSchedule(now, zone, recovered.next))
-        assertEquals(ReminderSchedule(next), plan.resumeSchedule(now, zone, null))
+        assertEquals(ReminderSchedule(now + 15.minutes), plan.resumeSchedule(now, zone, null))
+    }
+
+    @Test
+    fun manualReminderKeepsItsQuarterHourScheduleDespiteLateAlarmsAndRefreshes() {
+        val state = DiaryState(
+            settings = jsonObject("notifications_enabled" to true, "notification_interval" to 15),
+            tasks = listOf(Entry("1", name = "Позвонить", reminder = true), Entry("2", name = "Другое")),
+        )
+        val plan = state.reminders()
+        val start = Instant.parse("2026-12-05T10:00:00Z")
+        var pending = plan.next(start, zone)
+        for (tick in 1..8) {
+            val due = start + (tick * 15).minutes
+            assertEquals(due, pending)
+            val refreshed = state.copy(tasks = state.tasks.reversed()).reminders()
+            assertEquals(ReminderSchedule(due), refreshed.resumeSchedule(due - 1.minutes, zone, pending, plan))
+            val late = due + (tick * 11).seconds
+            val result = refreshed.resumeSchedule(late, zone, pending)
+            assertEquals(ReminderSchedule(due + 15.minutes, deliver = true), result)
+            assertEquals(listOf("Не забывайте:\nПозвонить"), refreshed.messages(late, zone))
+            pending = result.next
+            assertEquals(ReminderSchedule(pending), plan.resumeSchedule(late, zone, pending))
+        }
     }
 
     @Test
@@ -41,7 +66,7 @@ class RemindersTest {
         val edited = quiet.copy(tasks = listOf(ReminderTask("Звонок", "default", "", false, true)))
         val result = edited.resumeSchedule(due, zone, due, quiet)
         assertEquals(ReminderSchedule(next, deliver = true), result)
-        assertEquals(listOf("Звонок. Не забывайте"), edited.messages(due, zone))
+        assertEquals(listOf("Не забывайте:\nЗвонок"), edited.messages(due, zone))
         assertEquals(ReminderSchedule(next), edited.resumeSchedule(due, zone, result.next))
         val changed = edited.copy(interval = 5)
         assertEquals(ReminderSchedule(Instant.parse("2026-12-05T10:05:00Z")),
@@ -86,10 +111,11 @@ class RemindersTest {
             Entry("1", name = "Написать", reminder = true, priority = "Очень важно", deadline = "07-12-2026"),
             Entry("2", name = "Проверить", priority = "Очень важно", deadline = "07-12-2026"),
             Entry("3", name = "Готово", reminder = true, status = true),
+            Entry("4", name = "Позвонить", reminder = true),
         ))
         val projection = state.reminders()
         val plan = quiet.copy(tasks = projection.tasks, groups = projection.groups)
-        assertEquals(listOf("Написать. Не забывайте", "Есть очень важные дела в группе \"Работа\"",
+        assertEquals(listOf("Не забывайте:\nНаписать\nПозвонить", "Есть очень важные дела в группе \"Работа\"",
             "Скоро подойдёт дедлайн в делах группы \"Работа\""),
             plan.messages(Instant.parse("2026-12-05T22:00:00Z"), zone))
     }

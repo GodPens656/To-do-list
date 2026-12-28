@@ -41,7 +41,10 @@ internal data class ReminderPlan(
         }
         val earliest = allowed(now, zone)
         if (earliest != now) return ReminderSchedule(earliest)
-        return ReminderSchedule(next(now, zone), deliver = true)
+        // A late alarm consumes all missed ticks once. Keep the original cadence.
+        val ticks = (now - pending).inWholeMinutes / interval + 1
+        val nextTick = pending + (ticks * interval).minutes
+        return ReminderSchedule(allowed(nextTick, zone), deliver = true)
     }
 
     fun allowed(candidate: Instant, zone: TimeZone): Instant? {
@@ -60,9 +63,9 @@ internal data class ReminderPlan(
     fun messages(at: Instant, zone: TimeZone): List<String> {
         val tomorrow = at.toLocalDateTime(zone).date.plus(1, DateTimeUnit.DAY)
         return buildList {
-            for (task in tasks.filter { it.reminder && it.name.isNotBlank() }) {
-                val separator = if (task.name.length > 50) "\n" else " "
-                add("${task.name}.${separator}Не забывайте")
+            val names = tasks.filter { it.reminder && it.name.isNotBlank() }.map(ReminderTask::name)
+            if (names.isNotEmpty()) {
+                add(names.joinToString("\n", prefix = "Не забывайте:\n"))
             }
             for ((id, name) in groups) {
                 if (important && tasks.any { it.group == id && it.important }) {
@@ -88,11 +91,14 @@ internal fun legacyDate(value: String): LocalDate? {
 internal fun LocalDate.legacyText() =
     "${day.toString().padStart(2, '0')}-${month.number.toString().padStart(2, '0')}-$year"
 
+internal val DiaryState.reminderInterval: Int
+    get() = settings.value("notification_interval").toIntOrNull()?.coerceIn(1, 60) ?: 15
+
 internal fun DiaryState.reminders(): ReminderPlan {
     val quiet = settings.flag("notification_quiet_enabled")
     return ReminderPlan(
         enabled = settings.flag("notifications_enabled"),
-        interval = settings.value("notification_interval", "15").toIntOrNull()?.coerceIn(1, 60) ?: 15,
+        interval = reminderInterval,
         important = settings.flag("notification_important_enabled"),
         deadline = settings.flag("notification_deadline_enabled"),
         quietStart = settings.value("notification_quiet_start", "22:00").takeIf { quiet },

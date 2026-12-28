@@ -77,7 +77,7 @@ internal data class DiaryColors(
         }
 }
 
-private fun contrastInk(fill: Color): Color {
+internal fun contrastInk(fill: Color): Color {
     val darkInk = Color(0xff171717)
     val luminance = fill.luminance()
     val darkContrast = (luminance + .05f) / (darkInk.luminance() + .05f)
@@ -104,6 +104,16 @@ internal fun parseColor(value: String, fallback: Color): Color {
         8 -> Color(numeric.toInt())
         else -> fallback
     }
+}
+
+@Composable
+internal fun diaryFontFamily(name: String): FontFamily = when (name) {
+    "Monocraft" -> FontFamily(Font(Res.font.Monocraft))
+    "PT Sans" -> FontFamily(Font(Res.font.PTSans_Regular))
+    "PT Serif" -> FontFamily(Font(Res.font.PTSerif_Regular))
+    "Ubuntu" -> FontFamily(Font(Res.font.Ubuntu_Regular))
+    "MonoSpace" -> FontFamily(Font(Res.font.RobotoMono_Regular))
+    else -> FontFamily.Default
 }
 
 @Composable
@@ -159,13 +169,7 @@ internal fun DiaryTheme(state: DiaryState, mobile: Boolean, content: @Composable
         surface = colors.surface, onSurface = colors.text, background = colors.background, onBackground = colors.text,
         surfaceVariant = colors.button, onSurfaceVariant = colors.text, outline = colors.border,
         secondaryContainer = colors.button, onSecondaryContainer = colors.text)
-    val family = when (settings.value("font_family")) {
-        "PT Sans" -> FontFamily(Font(Res.font.PTSans_Regular))
-        "PT Serif" -> FontFamily(Font(Res.font.PTSerif_Regular))
-        "Ubuntu" -> FontFamily(Font(Res.font.Ubuntu_Regular))
-        "MonoSpace" -> FontFamily(Font(Res.font.RobotoMono_Regular))
-        else -> FontFamily.Default
-    }
+    val family = diaryFontFamily(settings.value("font_family"))
     val scale = when (settings.value("font_size")) { "small" -> .85f; "large" -> 1.2f; else -> 1f }
     val base = Typography()
     fun androidx.compose.ui.text.TextStyle.adjust(tracking: Float = 0f) = copy(
@@ -176,7 +180,9 @@ internal fun DiaryTheme(state: DiaryState, mobile: Boolean, content: @Composable
         bodySmall = base.bodySmall.adjust(), labelLarge = base.labelLarge.adjust(),
         labelMedium = base.labelMedium.adjust(), labelSmall = base.labelSmall.adjust(), titleLarge = base.titleLarge.adjust(-.3f),
         titleSmall = base.titleSmall.adjust(), titleMedium = base.titleMedium.adjust(-.15f),
-        headlineSmall = base.headlineSmall.adjust(-.5f), headlineMedium = base.headlineMedium.adjust(-.65f))
+        headlineSmall = base.headlineSmall.adjust(-.5f), headlineMedium = base.headlineMedium.adjust(-.65f),
+        headlineLarge = base.headlineLarge.adjust(), displaySmall = base.displaySmall.adjust(),
+        displayMedium = base.displayMedium.adjust(), displayLarge = base.displayLarge.adjust())
     val motion = settings.flag("dialog_animations", true)
     CompositionLocalProvider(LocalDiaryColors provides colors,
         LocalDiaryMotion provides motion,
@@ -269,7 +275,9 @@ internal fun DiaryBackdrop(settings: JsonObject, previewIntensity: Int? = null, 
         .72f to lerp(palette.background, palette.surface, .65f), 1f to lerp(palette.background, palette.accent, .09f))
     Box(Modifier.fillMaxSize().background(background)) {
         if (mode != "none") DiaryWallpaper(mode, strength, palette.accent, palette.dark)
-        content()
+        val festive = rememberNewYear(settings.value("new_year", "auto"))
+        if (festive) WinterScenery(palette.dark)
+        CompositionLocalProvider(LocalNewYear provides festive, content = content)
     }
 }
 

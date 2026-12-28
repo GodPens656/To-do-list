@@ -1,0 +1,17 @@
+Use case: ui-mockup. Generate a single high-fidelity screenshot of a beautiful contemporary Russian Windows 11 installer for the desktop productivity app Дневник. Use the supplied image as the reference for the app icon only: preserve the periwinkle indigo square and its distinctive white three-row checklist glyph with top circle checked and two hollow circles. 
+
+Landscape 3:2 image. Straight-on, pixel-perfect UI presentation, no perspective on the window. One floating landscape installer window with a subtle soft shadow, thin luminous edge and 16px corner radius. It occupies about 87% of the image width and 80% height, surrounded on all sides by a small margin of softly out-of-focus light cool blue Windows desktop wallpaper. No taskbar or desktop icons. The window feels like a thoughtfully crafted real desktop app with immaculate spacing, restrained soft light and sharp text.
+
+The left 41% of the window is a full-bleed atmospheric art panel: an exquisite miniature dreamy landscape of indigo alpine peaks rising above a luminous sea of fluffy lavender and peach-tinted clouds, early morning apricot sunlight at the horizon, layers of hazy blue mountains, clear pale cornflower sky. Floating centrally just above the cloud layer is a single beautifully rendered tactile 3D rounded-square app icon based precisely on the supplied reference, slightly turned to show the glossy beveled edge, rich blue-violet glass with raised porcelain white checklist symbols. Icon width about 42% of the artwork panel width. Elegant, calm, confident art direction. No words on artwork. 
+
+The right 59% is a simple spacious solid porcelain white form. Two small native window controls (minimize dash and close X) at the extreme top right. Quiet left-aligned typographic hierarchy in Segoe UI Variable, perfectly readable Cyrillic. Balanced generous padding. From top to bottom:
+Large bold near-black headline on ONE line “Установка Дневника”
+Below it in medium gray “Задачи, заметки и календарь в одном месте.”
+Generous vertical gap.
+Small semibold label “Папка установки”
+A thin gray bordered rounded rectangular path field with a small outlined folder icon at left, path “C:\Program Files\Diary” and a distinct compact trailing button “Изменить” inside the right edge.
+Below, a small filled indigo square checkbox with white tick followed by “Создать ярлык на рабочем столе”
+Generous whitespace, then one wide vivid periwinkle-blue primary button with gentle 10px corners and centered white semibold text “Установить” and a small arrow pointing right.
+Center a simple secondary text action “Отмена” below it.
+
+Render only the specified strings, exactly once each, no quote marks, preserve Cyrillic spelling. No extra menus, labels, badges, stepper, logos, captions, cursor, progress bar, device, mockup annotations or watermark.

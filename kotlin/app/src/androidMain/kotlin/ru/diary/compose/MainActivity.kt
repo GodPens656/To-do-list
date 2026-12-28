@@ -23,9 +23,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.Composable
-import androidx.lifecycle.Lifecycle
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.CompletableDeferred
@@ -48,6 +47,7 @@ class MainActivity : ComponentActivity() {
         saveResult?.complete(it.data?.data)
     }
     private var testAfterPermission = false
+    private val exactAlarmPermissionMissing = mutableStateOf(false)
     private var initialPermission: CompletableDeferred<Unit>? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         initialPermission?.complete(Unit)
@@ -61,11 +61,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val platform = createPlatform()
-        lifecycleScope.launch(Dispatchers.IO) {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                AndroidReminders.watch(applicationContext)
-            }
-        }
         var firstFrameReady = false
         val root = window.decorView
         root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
@@ -75,6 +70,17 @@ class MainActivity : ComponentActivity() {
             }
         })
         setContent { DiaryApp(rememberDiaryController(platform)) { firstFrameReady = true } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        lifecycleScope.launch(Dispatchers.IO) { AndroidReminders.checkOverdue(applicationContext) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        exactAlarmPermissionMissing.value = Build.VERSION.SDK_INT >= 31 &&
+            !getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
     }
 
     private fun openSettings(intent: Intent): Boolean = try {
@@ -153,6 +159,8 @@ class MainActivity : ComponentActivity() {
                 showTestReminder()
             }
         }
+
+        override val needsExactAlarmPermission get() = exactAlarmPermissionMissing.value
 
         override fun requestExactAlarmPermission() {
             if (Build.VERSION.SDK_INT >= 31 && !getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {

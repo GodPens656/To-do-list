@@ -108,4 +108,4 @@ private fun Color.hsv(): Hsv {
     return Hsv((hue * 60f).mod(360f), range / light, light)
 }
 
-private fun Color.hex(): String = "#" + (toArgb() and 0xffffff).toString(16).padStart(6, '0').uppercase()
+internal fun Color.hex(): String = "#" + (toArgb() and 0xffffff).toString(16).padStart(6, '0').uppercase()

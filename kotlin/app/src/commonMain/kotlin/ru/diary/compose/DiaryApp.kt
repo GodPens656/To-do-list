@@ -749,7 +749,7 @@ internal fun DiaryField(
     value: String, change: (String) -> Unit, label: String,
     modifier: Modifier = Modifier.fillMaxWidth(), multiline: Boolean = false, password: Boolean = false,
     submit: (() -> Unit)? = null, leading: DiarySymbol? = null, autofocus: Boolean = false, numeric: Boolean = false,
-    shiftEnterLineBreak: Boolean = false, trailing: (@Composable () -> Unit)? = null,
+    shiftEnterLineBreak: Boolean = false, clock: Boolean = false, trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalDiaryColors.current
     val focus = remember { FocusRequester() }
@@ -782,14 +782,15 @@ internal fun DiaryField(
         true
     } else Modifier
     BasicTextField(fieldValue, { next ->
-        editingValue = next
-        if (next.text != value) change(next.text)
+        val edited = if (clock && next.text != value) formatClockInput(next, fieldValue) else next
+        editingValue = edited
+        if (edited.text != value) change(edited.text)
     }, modifier.then(shortcuts).heightIn(min = 48.dp).focusRequester(focus)
         .onFocusChanged { focused = it.isFocused },
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
         cursorBrush = SolidColor(colors.text), singleLine = !multiline, minLines = 1, maxLines = if (multiline) 10 else 1,
         visualTransformation = if (password && !revealing) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else if (numeric) KeyboardType.Number
+        keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else if (numeric || clock) KeyboardType.Number
             else KeyboardType.Text, imeAction = if (submit != null) ImeAction.Done else ImeAction.Default),
         keyboardActions = KeyboardActions(onDone = { submit?.invoke() }),
         decorationBox = { input ->
@@ -814,7 +815,9 @@ internal fun DiaryField(
 
 @Composable
 internal fun Choice(label: String, value: String, choices: List<Pair<String, String>>,
-                    modifier: Modifier = Modifier, change: (String) -> Unit) {
+                    modifier: Modifier = Modifier,
+                    option: @Composable (String, String) -> Unit = { _, title -> Text(title) },
+                    change: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     var width by remember { mutableIntStateOf(0) }
     val colors = LocalDiaryColors.current
@@ -841,7 +844,7 @@ internal fun Choice(label: String, value: String, choices: List<Pair<String, Str
                 choices.forEach { (key, title) ->
                     val selected = key == value
                     DropdownMenuItem(
-                        text = { Text(title) },
+                        text = { option(key, title) },
                         onClick = {
                             open = false
                             change(key)

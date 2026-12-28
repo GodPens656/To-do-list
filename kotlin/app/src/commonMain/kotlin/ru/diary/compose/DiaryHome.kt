@@ -306,7 +306,7 @@ private fun GroupTabBar(groups: List<Group>, selected: Group, mobile: Boolean, s
                             contentAlignment = Alignment.Center) {
                             Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                MaterialGlyph(if (group.type == "notes") DiarySymbol.NOTES else DiarySymbol.CHECKLIST, 16.dp, ink)
+                                GroupIcon(group, ink, if (covered) colors.accent else colors.background, tab = true)
                                 Text(group.name, Modifier.widthIn(max = 164.dp), color = ink, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
                                 if (group.isShared) MaterialGlyph(DiarySymbol.LINK, 14.dp, ink)
@@ -320,7 +320,8 @@ private fun GroupTabBar(groups: List<Group>, selected: Group, mobile: Boolean, s
                 controller.open("group_new")
             }
         }
-        HorizontalDivider(Modifier.padding(top = 4.dp), color = colors.softBorder)
+        if (LocalNewYear.current) NewYearLights()
+        else HorizontalDivider(Modifier.padding(top = 4.dp), color = colors.softBorder)
     }
 }
 

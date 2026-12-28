@@ -13,7 +13,7 @@ from .core import Backend, local_now, local_today
 from .validation import normalize_subtasks, should_collapse_task, text_length_error
 from .execution_period import repeat_execution_bounds
 from .security import hash_password, verify_password
-from .schedule import build_schedule, normalize_weekdays, repeat_pauses, repeat_status
+from .schedule import build_schedule, deadline_offset, normalize_weekdays, repeat_pauses, repeat_status, stored_deadline_days
 from .cloud import Cloud
 from .storage import STORAGE_LOCK, save_data, empty_data, ensure_split_storage, load_all_sections, save_all_sections
 from .json_migration import migrate_legacy_storage
@@ -31,6 +31,7 @@ from .preferences import (
     normalize_theme_style,
     normalize_font_family,
     normalize_font_size,
+    normalize_new_year,
     normalize_action_panel_position,
     normalize_group_panel_position,
     normalize_wallpaper,
@@ -343,6 +344,7 @@ class Backend2:
             "special_tasks_separate_dialogs": "False",
             "theme_style": "chatgpt",
             "theme_effect": "liquid_glass_half",
+            "new_year": "auto",
             "animated_wallpaper": "waves",
             "wallpaper_intensity": "60",
             "dialog_animations": "False" if self.web else "True",
@@ -423,6 +425,7 @@ class Backend2:
             "special_tasks_separate_dialogs",
             "theme_style",
             "theme_effect",
+            "new_year",
             "animated_wallpaper",
             "wallpaper_intensity",
             "dialog_animations",
@@ -573,6 +576,7 @@ class Backend2:
             'password_enabled': self._to_bool(settings.get("password_enabled", "False")),
             'font_family': normalize_font_family(settings.get("font_family")),
             'font_size': normalize_font_size(settings.get("font_size")),
+            'new_year': normalize_new_year(settings.get("new_year")),
             'border': self._to_bool(settings.get("border", "False")),
             'notes_accepted': self._to_bool(settings.get("notes_accepted", "False")),
             'tutorial_completed': self._to_bool(settings.get("tutorial_completed", "False")),
@@ -684,6 +688,8 @@ class Backend2:
             status = normalize_theme_style(status)
         elif setting == "theme_effect":
             status = normalize_theme_effect(status, phone=getattr(self, "phone", False))
+        elif setting == "new_year":
+            status = normalize_new_year(status)
         elif setting == "animated_wallpaper":
             status = normalize_wallpaper(status)
         elif setting == "wallpaper_intensity":
@@ -789,8 +795,10 @@ class Backend2:
             "group": group_id,
             "created_date": metadata.get("created_date") or today_str,
             "deadline": metadata.get("deadline") or "",
-            "deadline_days": metadata.get("deadline_days") or "",
+            "deadline_days": stored_deadline_days(metadata),
             "priority": metadata.get("priority") or "Неважно",
+            "task_icon": metadata.get("task_icon") or "",
+            "task_icon_color": metadata.get("task_icon_color") or "",
             "info_type": metadata.get("info_type") or "created_date",
             "execution_start": metadata.get("execution_start") or "",
             "execution_end": metadata.get("execution_end") or "",
@@ -815,11 +823,8 @@ class Backend2:
 
     def _generated_deadline(self, item, generated_date):
         """Возвращает дату дедлайна для создаваемого из шаблона дела."""
-        try:
-            days = int(item.get("deadline_days"))
-            if not 1 <= days <= 3650:
-                raise ValueError
-        except (TypeError, ValueError):
+        days = deadline_offset(item)
+        if days is None:
             # Совместимость со старыми шаблонами, где хранилась готовая дата.
             return item.get("deadline") or ""
         ordinal = generated_date.toordinal() + days
@@ -869,8 +874,10 @@ class Backend2:
             "collapse": bool(item.get("collapse", False)),
             "reminder": bool(item.get("reminder", False)),
             "deadline": self._generated_deadline(item, today),
-            "deadline_days": item.get("deadline_days") or "",
+            "deadline_days": stored_deadline_days(item),
             "priority": item.get("priority") or "Неважно",
+            "task_icon": item.get("task_icon") or "",
+            "task_icon_color": item.get("task_icon_color") or "",
             "info_type": item.get("info_type") or "created_date",
             "execution_start": execution_start,
             "execution_end": execution_end,
@@ -963,8 +970,10 @@ class Backend2:
                 "collapse": bool(item.get("collapse", False)),
                 "reminder": bool(item.get("reminder", False)),
                 "deadline": item.get("deadline") or "",
-                "deadline_days": item.get("deadline_days") or "",
+                "deadline_days": stored_deadline_days(item),
                 "priority": item.get("priority") or "Неважно",
+                "task_icon": item.get("task_icon") or "",
+                "task_icon_color": item.get("task_icon_color") or "",
                 "info_type": item.get("info_type") or "created_date",
                 "execution_start": item.get("execution_start") or "",
                 "execution_end": item.get("execution_end") or "",
@@ -1073,8 +1082,10 @@ class Backend2:
             "group": group_id,
             "created_date": metadata.get("created_date") or today_str,
             "deadline": metadata.get("deadline") or "",
-            "deadline_days": metadata.get("deadline_days") or "",
+            "deadline_days": stored_deadline_days(metadata),
             "priority": metadata.get("priority") or "Неважно",
+            "task_icon": metadata.get("task_icon") or "",
+            "task_icon_color": metadata.get("task_icon_color") or "",
             "info_type": metadata.get("info_type") or "created_date",
             "execution_start": metadata.get("execution_start") or "",
             "execution_end": metadata.get("execution_end") or "",
@@ -1103,8 +1114,10 @@ class Backend2:
                 "collapse": bool(item.get("collapse", False)),
                 "reminder": bool(item.get("reminder", False)),
                 "deadline": item.get("deadline") or "",
-                "deadline_days": item.get("deadline_days") or "",
+                "deadline_days": stored_deadline_days(item),
                 "priority": item.get("priority") or "Неважно",
+                "task_icon": item.get("task_icon") or "",
+                "task_icon_color": item.get("task_icon_color") or "",
                 "info_type": item.get("info_type") or "created_date",
                 "execution_start": item.get("execution_start") or "",
                 "execution_end": item.get("execution_end") or "",

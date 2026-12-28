@@ -487,6 +487,7 @@ internal fun CalendarEntry(
         if (showPriority && record?.infoType == "priority") PriorityBadge(record.priority)
     }
     val check: @Composable () -> Unit = {
+        if (record != null) TaskIcon(record, if (compactCell) 34.dp else 40.dp)
         if (task != null) {
             CompletionControl(task.status, LocalDiaryMotion.current, if (compactCell) 34.dp else 40.dp,
                 completion, "Выполнено: ${task.title}") {

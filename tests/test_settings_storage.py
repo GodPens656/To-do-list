@@ -46,6 +46,21 @@ class SettingsStorageTests(unittest.TestCase):
                 if previous:
                     self.assertEqual(reopened.read_settings()["theme_style"], "nord")
 
+    def test_winter_default_keeps_existing_font_and_respects_manual_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.txt"
+            path.write_text("font_family: Ubuntu\n", encoding="utf-8")
+            back = self.make_backend(path)
+            back.set_default_settings()
+            self.assertEqual("auto", back.read_settings()["new_year"])
+            self.assertEqual("Ubuntu", back.read_settings()["font_family"])
+            back.redact_setting("new_year", "off")
+            back.redact_setting("font_family", "Monocraft")
+            reopened = self.make_backend(path)
+            reopened.set_default_settings()
+            self.assertEqual("off", reopened.read_settings()["new_year"])
+            self.assertEqual("Monocraft", reopened.read_settings()["font_family"])
+
     def test_plaintext_settings_remain_editable_after_save_and_reload(self):
         with tempfile.TemporaryDirectory() as directory:
             for layout in ("settings", "android"):

@@ -16,6 +16,27 @@ class RepeatPauseTest(unittest.TestCase):
         self.cloud.check_user_data.return_value = False
         self.backend = Backend2(cloud=self.cloud)
 
+    def test_same_day_deadline_is_preserved_and_applied_to_every_occurrence(self):
+        backend = self.backend
+        task = backend.create_repeat_task("Отчёт", "day", 1, metadata={"info_type": "deadline", "deadline_days": 0})
+        self.assertEqual(0, backend.read_repeat_tasks()[0][-1]["deadline_days"])
+        self.assertEqual(task, backend.read_repeat_tasks()[0][4])
+        occurrences = (date(2026, 12, 29), date(2026, 12, 30), date(2026, 12, 31))
+        schedule = backend.read_schedule(occurrences[0], occurrences[-1])
+        self.assertEqual({day: [event.kind for event in entries] for day, entries in schedule.items()},
+                         {day: ["deadline", "repeat"] for day in occurrences})
+        for day in occurrences:
+            self.today.return_value = day
+            generated, _ = backend.check_repeat_tasks()
+            self.assertEqual(1, len(generated))
+            self.assertEqual(day.strftime("%d-%m-%Y"), generated[0][2]["deadline"])
+            self.assertEqual([], backend.check_repeat_tasks()[0])
+        self.assertEqual([day.strftime("%d-%m-%Y") for day in occurrences],
+                         [item["deadline"] for item in backend._load()["tasks"]])
+        self.assertEqual({day: [event.kind for event in entries] for day, entries in
+                          backend.read_schedule(occurrences[0], occurrences[-1]).items()},
+                         {day: ["deadline"] for day in occurrences})
+
     def test_pause_survives_restart_and_matches_calendar_and_deadlines(self):
         backend = self.backend
         task = backend.create_repeat_task("Отчёт", "day", 3, metadata={"info_type": "deadline", "deadline_days": 1})

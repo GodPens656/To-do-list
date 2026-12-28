@@ -59,6 +59,8 @@ def _configure(root, android):
 
 
 def _records(records, group=None):
+    from Backend.schedule import stored_deadline_days
+
     result = []
     for record in records:
         if not isinstance(record, dict) or not record.get("id"):
@@ -68,7 +70,10 @@ def _records(records, group=None):
             for attachment in record.get("attachments") or []
         ]}
         item["group"] = group or record.get("group") or "default"
-        item["deadline_days"] = str(record.get("deadline_days") or "")
+        for key in ("task_icon", "task_icon_color"):
+            if not isinstance(item.get(key), str):
+                item.pop(key, None)
+        item["deadline_days"] = str(stored_deadline_days(record))
         if isinstance(item.get("name"), str):
             item["name"] = item["name"].replace("{N}", "\n")
         result.append(item)
@@ -169,7 +174,7 @@ class Diary:
     def startup_preferences(self):
         settings = self.extended.read_settings()
         names = (
-            "load_screen", "theme_style", "theme_effect", "font_family", "font_size",
+            "load_screen", "theme_style", "theme_effect", "new_year", "font_family", "font_size",
             "animated_wallpaper", "wallpaper_intensity", "dialog_animations", "border",
         )
         return {"load_screen": settings["load_screen"],
@@ -300,11 +305,18 @@ class Diary:
         deadline = fields.get("deadline", "").strip()
         if deadline:
             deadline = datetime.strptime(deadline, "%d-%m-%Y").strftime("%d-%m-%Y")
-        metadata = {key: fields[key] for key in ("priority", "reminder", "collapse",
-                    "execution_start", "execution_end", "info_type", "subtasks") if key in fields}
+        metadata = {key: fields[key] for key in ("priority", "reminder", "collapse", "task_icon",
+                    "task_icon_color", "execution_start", "execution_end", "info_type", "subtasks") if key in fields}
+        if metadata.get("task_icon") == "":
+            metadata["task_icon_color"] = ""
         if (metadata.get("execution_start") or metadata.get("execution_end")) and not execution_period_bounds(metadata):
             raise ValueError("Укажите начало и конец периода в формате ГГГГ-ММ-ДДTЧЧ:ММ. Конец должен быть позже начала.")
         metadata.update(deadline=deadline, attachments=attachments)
+        if section == "repeat_tasks" or (section == "postponed" and "deadline_days" in fields):
+            days = fields.get("deadline_days", "").strip()
+            if days and (not days.isdecimal() or not 0 <= int(days) <= 3650):
+                raise ValueError("Введите число дней до дедлайна от 0 до 3650.")
+            metadata["deadline_days"] = days
         if section == "repeat_tasks":
             if "repeat_execution" in fields:
                 period = fields["repeat_execution"]
@@ -314,10 +326,6 @@ class Diary:
                         raise ValueError("Укажите число дней от появления дела и время начала и конца выполнения.")
                     metadata.update(execution_start="", execution_end="")
                 metadata["repeat_execution"] = period
-            days = fields.get("deadline_days", "").strip()
-            if days and (not days.isdecimal() or not 1 <= int(days) <= 3650):
-                raise ValueError("Введите число дней до дедлайна от 1 до 3650.")
-            metadata["deadline_days"] = days
             repeat_type = fields["repeat_type"]
             repeat_value = fields["repeat_value"]
             if repeat_type == "week":
@@ -331,7 +339,10 @@ class Diary:
         elif section == "postponed":
             if "appearance_time" in fields:
                 metadata["appearance_time"] = fields["appearance_time"]
-            planned = datetime.strptime(fields["planned"], "%d-%m-%Y").strftime("%d-%m-%Y")
+            planned_date = datetime.strptime(fields["planned"], "%d-%m-%Y").date()
+            if planned_date < local_today():
+                raise ValueError("Дата появления не может быть раньше сегодняшней.")
+            planned = planned_date.strftime("%d-%m-%Y")
             if id:
                 _require(self.extended.update_postponed_task(id, text, planned, group, metadata))
             else:
@@ -496,7 +507,10 @@ class Diary:
                 fields["id"], fields["disabled"], until=fields.get("until"),
             ), "Повторяющееся дело уже удалено."),
             "undo": back.undo_last_action,
-            "group_create": lambda: _require(back.create_group(fields["name"], group_type=fields["type"])),
+            "group_create": lambda: _require(back.create_group(
+                fields["name"], group_type=fields["type"], group_icon=fields.get("group_icon", ""),
+                group_icon_color=fields.get("group_icon_color", ""))),
+            "group_edit": lambda: _require(back.edit_group(**fields)),
             "group_rename": lambda: _require(back.rename_group(fields["id"], fields["name"])),
             "group_delete": lambda: _require(back.delete_group(fields["id"])),
             "group_preferences": lambda: back.update_group_settings(**fields),

@@ -45,8 +45,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.jsonObject
+import java.awt.Canvas
+import java.awt.event.KeyEvent as AwtKeyEvent
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -61,6 +64,37 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class DiaryScreenTest {
+    @Test
+    @OptIn(InternalComposeUiApi::class)
+    fun clockFieldKeepsCaretAfterFirstMinuteDigit() {
+        var text by mutableStateOf("")
+        val scene = ImageComposeScene(440, 150, coroutineContext = Dispatchers.Unconfined) {
+            DiaryField(text, { text = it }, "ЧЧ:ММ", autofocus = true, clock = true)
+        }
+        try {
+            scene.render(0).close()
+            val component = Canvas()
+            fun typeDigit(key: Key, digit: Char) {
+                val nativeEvent = AwtKeyEvent(component, AwtKeyEvent.KEY_TYPED, 0L, 0, AwtKeyEvent.VK_UNDEFINED, digit)
+                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown, codePoint = digit.code, nativeEvent = nativeEvent))
+            }
+            val digits = listOf(Key.One to '1', Key.Six to '6', Key.Three to '3', Key.Five to '5')
+            val expected = listOf("1", "16", "16:3", "16:35")
+            digits.forEachIndexed { index, (key, digit) ->
+                typeDigit(key, digit)
+                scene.render((index + 1) * 10_000_000L).close()
+                assertEquals(expected[index], text)
+            }
+            scene.sendKeyEvent(KeyEvent(Key.Backspace, KeyEventType.KeyDown))
+            scene.render(50_000_000L).close()
+            assertEquals("16:3", text)
+            typeDigit(Key.Zero, '0')
+            assertEquals("16:30", text)
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test
     @OptIn(InternalComposeUiApi::class)
     fun shiftEnterReplacesSelectionWithLineBreakAndMovesCaret() {
@@ -471,6 +505,293 @@ class DiaryScreenTest {
     }
 
     @Test
+    fun enablingReminderInNewTaskSchedulesTheSavedText() = runBlocking {
+        val settings = jsonObject("notifications_enabled" to true, "notification_interval" to 15)
+        val state = fixture(true).copy(settings = settings)
+        val scheduled = CompletableDeferred<ReminderPlan>()
+        val platform = object : DiaryPlatform by PreviewPlatform(true) {
+            override val needsExactAlarmPermission = true
+            override suspend fun exchange(request: String): String {
+                val args = diaryJson.parseToJsonElement(request).jsonObject.obj("args")
+                val task = Entry("new", name = args.value("text"), reminder = args.flag("reminder"))
+                return jsonObject("data" to diaryJson.encodeToJsonElement(DiaryState.serializer(),
+                    state.copy(tasks = listOf(task)))).toString()
+            }
+            override suspend fun applyReminders(plan: ReminderPlan) {
+                scheduled.complete(plan)
+            }
+        }
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(platform, scope)
+        val editor = EditorData("tasks", "default", seedText = "Позвонить")
+        val scene = ImageComposeScene(390, 844, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(state, true) { DiaryBackdrop(settings) { EditEntryScreen(controller, state, editor) } }
+        }
+        try {
+            var time = 0L
+            fun click(y: Float) {
+                scene.mouse(PointerEventType.Press, 92f, y)
+                scene.mouse(PointerEventType.Release, 92f, y)
+                repeat(6) { time += 50_000_000L; scene.render(time).close() }
+            }
+            scene.render(time).close()
+            click(501f) // Детали дела
+            click(558f) // Напоминать о деле
+            click(501f)
+            click(625f) // Добавить дело
+            val plan = withTimeout(5_000) { scheduled.await() }
+            assertTrue(plan.enabled)
+            assertEquals(15, plan.interval)
+            assertEquals(listOf("Не забывайте:\nПозвонить"), plan.messages(kotlin.time.Clock.System.now(), kotlinx.datetime.TimeZone.UTC))
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    @OptIn(InternalComposeUiApi::class)
+    fun postponedTaskForTodayRequiresConfirmationBeforeSaving() = runBlocking {
+        val state = fixture(false)
+        val request = CompletableDeferred<String>()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(PreviewPlatform(false) {
+            request.complete(it)
+            """{"data":{}}"""
+        }, scope)
+        val editor = EditorData("postponed", "default", seedText = "Позвонить")
+        controller.editor = editor
+        val scene = ImageComposeScene(800, 900, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(state, false) { DiaryBackdrop(state.settings) { EditEntryScreen(controller, state, editor) } }
+        }
+        try {
+            scene.render(0).close()
+            assertTrue(scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown)))
+            assertEquals("Дата появления — сегодня", controller.alert?.title)
+            assertFalse(request.isCompleted)
+
+            controller.back()
+            assertNull(controller.alert)
+            assertEquals(editor, controller.editor)
+            assertFalse(request.isCompleted)
+            scene.render(50_000_000L).close()
+
+            scene.mouse(PointerEventType.Press, 250f, 528f)
+            scene.mouse(PointerEventType.Release, 250f, 528f)
+            scene.render(60_000_000L).close()
+            val component = Canvas()
+            repeat(4) { index ->
+                val digit = '0'
+                val nativeEvent = AwtKeyEvent(component, AwtKeyEvent.KEY_TYPED, 0L, 0, AwtKeyEvent.VK_UNDEFINED, digit)
+                scene.sendKeyEvent(KeyEvent(Key.Zero, KeyEventType.KeyDown, codePoint = digit.code, nativeEvent = nativeEvent))
+                scene.render((index + 7) * 10_000_000L).close()
+            }
+            assertTrue(scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown)))
+            val warning = checkNotNull(controller.alert)
+            assertEquals("Время появления уже наступило", warning.title)
+            assertTrue("00:00" in warning.text)
+            assertFalse(request.isCompleted)
+            controller.alert = null
+            warning.accept()
+
+            val saved = diaryJson.parseToJsonElement(withTimeout(5_000) { request.await() }).jsonObject
+            assertEquals("save", saved.value("action"))
+            val args = saved.obj("args")
+            assertEquals("postponed", args.value("section"))
+            assertEquals(today().legacyText(), args.value("planned"))
+            assertEquals("00:00", args.value("appearance_time"))
+            assertEquals("Позвонить", args.value("text"))
+            assertNull(controller.alert)
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    @OptIn(InternalComposeUiApi::class)
+    fun postponedTaskForLaterTodaySavesWithoutConfirmation() = runBlocking {
+        val state = fixture(false)
+        val now = LocalDateTime.parse("2030-05-01T12:00")
+        val request = CompletableDeferred<String>()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(PreviewPlatform(false) {
+            request.complete(it)
+            """{"data":{}}"""
+        }, scope)
+        val editor = EditorData("postponed", "default", seedText = "Позвонить")
+        controller.editor = editor
+        val scene = ImageComposeScene(800, 900, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(state, false) {
+                DiaryBackdrop(state.settings) { EditEntryScreen(controller, state, editor) { now } }
+            }
+        }
+        try {
+            scene.render(0).close()
+            scene.mouse(PointerEventType.Press, 250f, 528f)
+            scene.mouse(PointerEventType.Release, 250f, 528f)
+            scene.render(10_000_000L).close()
+            val component = Canvas()
+            val digits = listOf(Key.One to '1', Key.Two to '2', Key.Three to '3', Key.Zero to '0')
+            digits.forEachIndexed { index, (key, digit) ->
+                val nativeEvent = AwtKeyEvent(component, AwtKeyEvent.KEY_TYPED, 0L, 0, AwtKeyEvent.VK_UNDEFINED, digit)
+                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown, codePoint = digit.code, nativeEvent = nativeEvent))
+                scene.render((index + 2) * 10_000_000L).close()
+            }
+            assertTrue(scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown)))
+            assertNull(controller.alert)
+            val saved = diaryJson.parseToJsonElement(withTimeout(5_000) { request.await() }).jsonObject
+            assertEquals("save", saved.value("action"))
+            assertEquals(now.date.legacyText(), saved.obj("args").value("planned"))
+            assertEquals("12:30", saved.obj("args").value("appearance_time"))
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    @OptIn(InternalComposeUiApi::class)
+    fun editingPostponedTasksAppliesTheSameDateAndTimeChecks() = runBlocking {
+        data class Case(val date: String, val time: String, val warning: String? = null, val blocked: Boolean = false)
+        val now = LocalDateTime.parse("2030-05-01T12:00")
+        val cases = listOf(
+            Case("30-04-2030", "13:00", blocked = true),
+            Case("01-05-2030", "24:00", blocked = true),
+            Case("01-05-2030", "", "Дата появления — сегодня"),
+            Case("01-05-2030", "11:59", "Время появления уже наступило"),
+            Case("01-05-2030", "12:00", "Время появления уже наступило"),
+            Case("01-05-2030", "12:01"),
+            Case("02-05-2030", "00:00"),
+        )
+        for (case in cases) {
+            val entry = Entry("saved", name = "Позвонить", date = case.date, appearanceTime = case.time)
+            val state = fixture(false).copy(postponed = listOf(entry))
+            val request = CompletableDeferred<String>()
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            val controller = DiaryController(PreviewPlatform(false) {
+                request.complete(it)
+                """{"data":{}}"""
+            }, scope)
+            val editor = EditorData("postponed", "default", entry)
+            controller.editor = editor
+            val scene = ImageComposeScene(800, 900, coroutineContext = Dispatchers.Unconfined) {
+                DiaryTheme(state, false) {
+                    DiaryBackdrop(state.settings) { EditEntryScreen(controller, state, editor) { now } }
+                }
+            }
+            try {
+                scene.render(0).close()
+                assertTrue(scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown)), "$case")
+                assertEquals(case.warning, controller.alert?.title, "$case")
+                if (case.blocked) {
+                    assertFalse(controller.busy, "$case")
+                    assertFalse(request.isCompleted, "$case")
+                    assertEquals(editor, controller.editor)
+                    continue
+                }
+                if (case.warning != null) {
+                    assertFalse(request.isCompleted)
+                    val warning = checkNotNull(controller.alert)
+                    assertTrue(warning.text.endsWith("Сохранить изменения?"))
+                    controller.alert = null
+                    warning.accept()
+                }
+                val saved = diaryJson.parseToJsonElement(withTimeout(5_000) { request.await() }).jsonObject
+                val args = saved.obj("args")
+                assertEquals("save", saved.value("action"))
+                assertEquals(entry.id, args.value("id"))
+                assertEquals(case.date, args.value("planned"))
+                assertEquals(case.time, args.value("appearance_time"))
+            } finally {
+                scene.close()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    @OptIn(InternalComposeUiApi::class)
+    fun specialTaskShortcutsUseCalendarDeadlinesOrDaysFromAppearance() = runBlocking {
+        data class Case(val section: String, val editing: Boolean, val buttonX: Float?,
+                        val deadline: String = "", val days: String = "", val manualInput: String = "",
+                        val priority: String = "Неважно", val initialDeadline: String = "", val initialDays: String = "")
+        val now = LocalDateTime.parse("2030-05-01T12:00")
+        val cases = listOf(
+            Case("repeat_tasks", false, 170f, days = "0"),
+            Case("repeat_tasks", true, 170f, days = "0", initialDays = "1"),
+            Case("repeat_tasks", true, null, days = "0", initialDays = "0"),
+            Case("repeat_tasks", false, 260f, days = "1"),
+            Case("repeat_tasks", true, 335f, days = "3", manualInput = "3"),
+            Case("repeat_tasks", true, 335f, days = "0", manualInput = "0"),
+            Case("postponed", false, 260f, deadline = "02-05-2030"),
+            Case("postponed", true, 335f, deadline = "04-05-2030", manualInput = "04-05-2030"),
+            Case("repeat_tasks", true, 485f, priority = "Важно"),
+            Case("postponed", false, 485f, priority = "Важно"),
+            Case("repeat_tasks", true, null, deadline = "10-05-2030", initialDeadline = "10-05-2030"),
+            Case("postponed", true, null, days = "2", initialDays = "2"),
+            Case("postponed", true, 260f, deadline = "02-05-2030", initialDays = "2"),
+            Case("repeat_tasks", true, 260f, days = "1", initialDeadline = "10-05-2030"),
+        )
+        for (case in cases) {
+            val state = fixture(false)
+            val entry = if (case.editing) Entry("saved", name = "Позвонить", date = "02-05-2030",
+                deadline = case.initialDeadline, deadlineDays = case.initialDays,
+                infoType = if (case.initialDeadline.isNotEmpty() || case.initialDays.isNotEmpty()) "deadline" else "created_date") else null
+            val editor = EditorData(case.section, "default", entry, seedText = "Позвонить")
+            val request = CompletableDeferred<String>()
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            val controller = DiaryController(PreviewPlatform(false) {
+                request.complete(it)
+                """{"data":{}}"""
+            }, scope)
+            controller.editor = editor
+            val scene = ImageComposeScene(800, 900, coroutineContext = Dispatchers.Unconfined) {
+                DiaryTheme(state, false) {
+                    DiaryBackdrop(state.settings) { EditEntryScreen(controller, state, editor) { now } }
+                }
+            }
+            try {
+                scene.render(0).close()
+                case.buttonX?.let { x ->
+                    scene.mouse(PointerEventType.Press, x, 373f)
+                    scene.mouse(PointerEventType.Release, x, 373f)
+                    scene.render(10_000_000L).close()
+                }
+                if (case.manualInput.isNotEmpty()) {
+                    val inputY = if (case.section == "repeat_tasks") 606f else 470f
+                    scene.mouse(PointerEventType.Press, 250f, inputY)
+                    scene.mouse(PointerEventType.Release, 250f, inputY)
+                    scene.render(20_000_000L).close()
+                    val component = Canvas()
+                    case.manualInput.forEachIndexed { index, char ->
+                        val event = AwtKeyEvent(component, AwtKeyEvent.KEY_TYPED, 0L, 0, AwtKeyEvent.VK_UNDEFINED, char)
+                        scene.sendKeyEvent(KeyEvent(Key.Unknown, KeyEventType.KeyDown, codePoint = char.code, nativeEvent = event))
+                        scene.render((index + 3) * 10_000_000L).close()
+                    }
+                }
+                assertTrue(scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown)), "$case")
+                controller.alert?.let { warning ->
+                    assertEquals("Дата появления — сегодня", warning.title)
+                    controller.alert = null
+                    warning.accept()
+                }
+                val saved = diaryJson.parseToJsonElement(withTimeout(5_000) { request.await() }).jsonObject
+                val args = saved.obj("args")
+                assertEquals("save", saved.value("action"), "$case")
+                assertEquals(case.section, args.value("section"), "$case")
+                assertEquals(if (case.priority == "Важно") "priority" else "deadline", args.value("info_type"), "$case")
+                assertEquals(case.deadline, args.value("deadline"), "$case")
+                assertEquals(case.days, args.value("deadline_days"), "$case")
+                assertEquals(case.priority, args.value("priority"), "$case")
+            } finally {
+                scene.close()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun importantShortcutSavesPriorityFromPhoneEditor() = runBlocking {
         val state = fixture(true)
         val request = CompletableDeferred<String>()
@@ -486,11 +807,11 @@ class DiaryScreenTest {
         try {
             scene.render(0).close()
             // At 390 dp the time shortcut ends the first row and «Важно» starts the second.
-            scene.mouse(PointerEventType.Press, 70f, 376f)
-            scene.mouse(PointerEventType.Release, 70f, 376f)
+            scene.mouse(PointerEventType.Press, 70f, 400f)
+            scene.mouse(PointerEventType.Release, 70f, 400f)
             scene.render(50_000_000L).close()
-            scene.mouse(PointerEventType.Press, 90f, 593f)
-            scene.mouse(PointerEventType.Release, 90f, 593f)
+            scene.mouse(PointerEventType.Press, 90f, 625f)
+            scene.mouse(PointerEventType.Release, 90f, 625f)
             val saved = diaryJson.parseToJsonElement(withTimeout(5_000) { request.await() }).jsonObject
             assertEquals("save", saved.value("action"))
             val args = saved.getValue("args").jsonObject
@@ -1441,6 +1762,138 @@ class DiaryScreenTest {
             } finally {
                 scope.cancel()
             }
+        }
+    }
+
+    @Test
+    fun rendersGroupIconsOnTabsAndInSettings() {
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        try {
+            for (width in listOf(320, 900)) {
+                val mobile = width == 320
+                val controller = DiaryController(PreviewPlatform(mobile), scope)
+                val state = fixture(mobile).copy(groups = listOf(
+                    Group("work", "Работа", icon = "work", iconColor = "#3572DF"),
+                    Group("ideas", "Идеи", "notes", icon = "lightbulb", iconColor = "#E67124"),
+                    Group("family", "Семья", isShared = true, icon = "home", iconColor = "#20995A"),
+                ))
+                controller.activeGroup = "work"
+                for (page in listOf("home", "groups", "group:ideas", "group:family", "group_new")) {
+                    render(width, 720, "icons-$width-${page.replace(':', '-')}") {
+                        DiaryTheme(state, mobile) { DiaryBackdrop(state.settings) {
+                            if (page == "home") HomePage(controller, state) else SettingsPage(controller, state, page)
+                        } }
+                    }
+                }
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun taskIconSearchMatchesNamesAndCategories() {
+        val groups = matchingTaskIconGroups("")
+        val symbols = groups.flatMap { it.second }
+        assertEquals(120, symbols.size)
+        assertEquals(symbols.size, symbols.distinctBy { it.key }.size)
+        assertEquals(symbols.size, symbols.distinctBy { it.image }.size)
+        assertEquals("local_laundry_service", matchingTaskIconGroups(" СТИРКА ").single().second.single().key)
+        assertEquals("star", matchingTaskIconGroups("звезда").single().second.single().key)
+        assertTrue(matchingTaskIconGroups("учеба").single().second.any { it.key == "school" })
+        assertTrue(matchingTaskIconGroups("несуществующая").isEmpty())
+    }
+
+    @Test
+    fun selectingAnIconInTheEditorSavesItsStableName() = runBlocking {
+        val state = fixture(true)
+        val request = CompletableDeferred<String>()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(PreviewPlatform(true) {
+            request.complete(it)
+            """{"data":{}}"""
+        }, scope)
+        val editor = EditorData("tasks", "default", seedText = "Сделать уборку")
+        val scene = ImageComposeScene(390, 844, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(state, true) { DiaryBackdrop(state.settings) { EditEntryScreen(controller, state, editor) } }
+        }
+        try {
+            var time = 0L
+            fun click(x: Float, y: Float) {
+                scene.mouse(PointerEventType.Press, x, y)
+                scene.mouse(PointerEventType.Release, x, y)
+                repeat(6) { time += 50_000_000L; scene.render(time).close() }
+            }
+            scene.render(time).close()
+            click(310f, 101f)
+            System.getenv("DIARY_RENDER_DIR")?.let { output ->
+                File(output).apply { mkdirs() }.resolve("phone-icon-picker.png").writeBytes(
+                    scene.render(time).use { it.encodeToData()!!.use { data -> data.bytes } })
+            }
+            click(99f, 288f) // Дом
+            click(310f, 101f)
+            click(195f, 288f) // Стирка
+            click(245f, 101f) // Цвет
+            System.getenv("DIARY_RENDER_DIR")?.let { output ->
+                File(output).apply { mkdirs() }.resolve("phone-icon-colors.png").writeBytes(
+                    scene.render(time).use { it.encodeToData()!!.use { data -> data.bytes } })
+            }
+            click(99f, 335f) // Красный
+            click(90f, 625f)
+            val saved = diaryJson.parseToJsonElement(withTimeout(5_000) { request.await() }).jsonObject
+            assertEquals("local_laundry_service", saved.obj("args").value("task_icon"))
+            assertEquals("#DC3545", saved.obj("args").value("task_icon_color"))
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun newYearFollowsLocalWinterUnlessOverridden() {
+        assertFalse(newYearEnabled("auto", LocalDate(2026, 11, 30)))
+        assertTrue(newYearEnabled("auto", LocalDate(2026, 12, 1)))
+        assertTrue(newYearEnabled("auto", LocalDate(2027, 1, 1)))
+        assertTrue(newYearEnabled("auto", LocalDate(2027, 2, 28)))
+        assertTrue(newYearEnabled("auto", LocalDate(2028, 2, 29)))
+        assertFalse(newYearEnabled("auto", LocalDate(2028, 3, 1)))
+        assertTrue(newYearEnabled("on", LocalDate(2027, 7, 1)))
+        assertFalse(newYearEnabled("off", LocalDate(2026, 12, 31)))
+    }
+
+    @Test
+    fun rendersWinterWithTaskIconsAndMonocraft() {
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        try {
+            for (width in listOf(320, 390, 1024)) {
+                val mobile = width < 600
+                val controller = DiaryController(PreviewPlatform(mobile), scope)
+                val base = fixture(mobile)
+                val icons = listOf("event", "menu_book", "palette", "shopping_cart", "")
+                val state = base.copy(
+                    settings = jsonObject("new_year" to "on", "animated_wallpaper" to "none",
+                        "theme_mode" to if (mobile) "light" else "dark",
+                        "font_family" to if (width == 390) "default" else "Monocraft",
+                        "action_panel_position" to if (mobile) "bottom" else "left"),
+                    tasks = base.tasks.mapIndexed { i, entry -> entry.copy(taskIcon = icons[i],
+                        taskIconColor = listOf("#DC3545", "#20995A", "#3572DF", "#F5BC27", "")[i]) },
+                )
+                render(width, 800, "winter-$width") {
+                    DiaryTheme(state, mobile) { DiaryBackdrop(state.settings) { HomePage(controller, state) } }
+                }
+                render(width, 800, "winter-editor-$width") {
+                    DiaryTheme(state, mobile) { DiaryBackdrop(state.settings) {
+                        EditEntryScreen(controller, state, EditorData("tasks", "default", state.tasks[2]))
+                    } }
+                }
+                render(width, 800, "winter-settings-$width") {
+                    DiaryTheme(state, mobile) { DiaryBackdrop(state.settings) {
+                        SettingsPage(controller, state, "customize")
+                    } }
+                }
+            }
+        } finally {
+            scope.cancel()
         }
     }
 

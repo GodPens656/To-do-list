@@ -117,6 +117,7 @@ internal fun EntryCard(
         .padding(horizontal = if (mobile) 4.dp else 12.dp, vertical = if (mobile) 4.dp else 8.dp),
         verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(if (mobile) 4.dp else 10.dp)) {
         val controlSize = if (mobile) 48.dp else 40.dp
+        if (section != "notes") TaskIcon(entry, controlSize)
         if (isTask) {
             CompletionControl(entry.status, animate, controlSize, completion) {
                 controller.completeTask(entry, it)
@@ -199,8 +200,20 @@ private fun EntryWords(
             "created_date" -> if (showCreatedDate && entry.created.isNotBlank()) {
                 Text("Создано: ${entry.created}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
             }
-            "deadline" -> if (entry.deadline.isNotBlank()) {
-                TaskBadge(DiarySymbol.SCHEDULE, "На ${entry.deadline}", deadlineColor(legacyDate(entry.deadline), colors))
+            "deadline" -> {
+                val days = entry.deadlineDays.trim().toIntOrNull()?.takeIf {
+                    (section == "repeat_tasks" || section == "postponed") && it in 0..3650
+                }
+                if (days != null) {
+                    val label = when (days) {
+                        0 -> "В день появления"
+                        1 -> "На следующий день"
+                        else -> "Через $days дн. после появления"
+                    }
+                    TaskBadge(DiarySymbol.SCHEDULE, label, colors.muted)
+                } else if (entry.deadline.isNotBlank()) {
+                    TaskBadge(DiarySymbol.SCHEDULE, "На ${entry.deadline}", deadlineColor(legacyDate(entry.deadline), colors))
+                }
             }
             "priority" -> PriorityBadge(entry.priority)
             "execution_period" -> ExecutionBadge(entry)
@@ -326,7 +339,8 @@ internal fun EntryMenu(controller: DiaryController, entry: Entry, section: Strin
                 close {
                     beforeChange()
                     controller.editor = EditorData("repeat_tasks", entry.group, seedText = entry.title,
-                        seedSubtasks = entry.subtasks.map { Subtask(it.name) })
+                        seedSubtasks = entry.subtasks.map { Subtask(it.name) }, seedIcon = entry.taskIcon,
+                        seedIconColor = entry.taskIconColor)
                 }
             }
             if (section == "repeat_tasks") {

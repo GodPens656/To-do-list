@@ -26,6 +26,7 @@ Compression=lzma2
 SolidCompression=yes
 OutputDir={#OutputPath}
 OutputBaseFilename=Diary-Compose-{#DiaryVersion}-x64-Setup
+SetupMutex=Diary-Setup-B82E7FDD
 
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
@@ -43,6 +44,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 [Files]
 Source: "{#AppImage}\*"; DestDir: "{#ReleaseDir}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
+; Keep the profile location on uninstall, just like the profile itself.
+[Registry]
+Root: HKCU; Subkey: "Software\Diary"; ValueType: string; ValueName: "DataDir"; ValueData: "{code:ProfileDirectory}"
+
 [Icons]
 Name: "{group}\{#DiaryName}"; Filename: "{#ReleaseDir}\Diary.exe"; WorkingDir: "{#ReleaseDir}"
 Name: "{userdesktop}\{#DiaryName}"; Filename: "{#ReleaseDir}\Diary.exe"; WorkingDir: "{#ReleaseDir}"; Tasks: desktopicon
@@ -56,6 +61,17 @@ Filename: "{#ReleaseDir}\Diary.exe"; WorkingDir: "{#ReleaseDir}"; Description: "
 [Code]
 var
   PreviousRelease: String;
+  SessionDir: String;
+  LastPercent: Integer;
+  Cancelling: Boolean;
+
+function ProfileDirectory(Param: String): String;
+begin
+  Result := GetEnv('DIARY_SETUP_PROFILE');
+  if Result = '' then
+    if not RegQueryStringValue(HKCU, 'Software\Diary', 'DataDir', Result) then
+      Result := ExpandConstant('{localappdata}\Diary');
+end;
 
 function InitializeSetup: Boolean;
 var
@@ -63,6 +79,8 @@ var
   Index: Integer;
 begin
   Result := True;
+  SessionDir := GetEnv('DIARY_SETUP_SESSION');
+  LastPercent := -1;
   PreviousRelease := GetPreviousData('DiaryRelease', '');
   for Index := 1 to Length(PreviousRelease) do
     if Pos(PreviousRelease[Index], '0123456789.') = 0 then
@@ -81,6 +99,41 @@ begin
     if not WizardSilent then
       SuppressibleMsgBox(FmtMessage(CustomMessage('DowngradeMessage'), [PreviousRelease]), mbError, MB_OK, IDOK);
     Result := False;
+  end;
+end;
+
+procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
+begin
+  if Cancelling then
+  begin
+    Cancel := True;
+    Confirm := False;
+  end;
+end;
+
+function ProgressPercent(Value, Numerator, Denominator: Integer): Integer;
+  external 'MulDiv@kernel32.dll stdcall';
+
+procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
+var
+  Percent: Integer;
+begin
+  if (SessionDir = '') or (MaxProgress <= 0) then Exit;
+  Percent := ProgressPercent(CurProgress, 100, MaxProgress);
+  if Percent <> LastPercent then
+  begin
+    LastPercent := Percent;
+    SaveStringToFile(SessionDir + '\progress', IntToStr(Percent), False);
+  end;
+  if not Cancelling and FileExists(SessionDir + '\cancel') then
+  begin
+    Cancelling := True;
+    { Inno only accepts a cancellation on a visible wizard. Keep its window
+      outside the desktop while asking Inno to perform its normal rollback. }
+    WizardForm.SetBounds(-32000, -32000, WizardForm.Width, WizardForm.Height);
+    WizardForm.Show;
+    WizardForm.Close;
+    WizardForm.Hide;
   end;
 end;
 

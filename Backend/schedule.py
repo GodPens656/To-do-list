@@ -137,6 +137,20 @@ def repeat_status(item, today):
             "paused_until": until.strftime("%d-%m-%Y") if until else ""}
 
 
+def stored_deadline_days(item):
+    """Keep an explicit zero distinct from a missing relative deadline."""
+    value = item.get("deadline_days")
+    return value if value or (type(value) is int and value == 0) else ""
+
+
+def deadline_offset(item):
+    try:
+        days = int(stored_deadline_days(item))
+    except (TypeError, ValueError):
+        return None
+    return days if 0 <= days <= 3650 else None
+
+
 def repeat_dates(item, start, end, today):
     """Project a normalized rule, preserving the daily generator's cadence.
 
@@ -265,11 +279,8 @@ def build_schedule(data, start, end, today, generated_deadline, group_id=None):
             add_occurrence(item, occurrence, "repeat")
         if item.get("info_type") != "deadline":
             continue
-        try:
-            offset = int(item.get("deadline_days"))
-        except (TypeError, ValueError):
-            offset = 0
-        if 1 <= offset <= 3650:
+        offset = deadline_offset(item)
+        if offset is not None:
             shifted_start = date.fromordinal(max(1, start.toordinal() - offset))
             shifted_end = date.fromordinal(max(1, end.toordinal() - offset))
             for occurrence in repeat_dates(item, shifted_start, shifted_end, today):

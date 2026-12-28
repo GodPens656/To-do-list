@@ -55,6 +55,8 @@ internal data class Entry(
     val date: String = "",
     val attachments: List<Attachment> = emptyList(),
     val subtasks: List<Subtask> = emptyList(),
+    @SerialName("task_icon") val taskIcon: String = "",
+    @SerialName("task_icon_color") val taskIconColor: String = "",
 ) {
     val title get() = name.ifBlank { text.replace("{N}", "\n") }
 }
@@ -72,6 +74,8 @@ internal data class Group(
     @SerialName("show_created_date") val showCreatedDate: Boolean = true,
     @SerialName("show_completion_counter") val showCompletionCounter: Boolean = true,
     @SerialName("show_group_title") val showTitle: Boolean = true,
+    @SerialName("group_icon") val icon: String = "",
+    @SerialName("group_icon_color") val iconColor: String = "",
 )
 
 @Serializable
@@ -144,6 +148,7 @@ internal interface DiaryPlatform {
     fun testReminder()
     fun requestNotificationPermission()
     suspend fun requestInitialNotificationPermission() = Unit
+    val needsExactAlarmPermission: Boolean get() = false
     fun requestExactAlarmPermission() = Unit
     fun openBatterySettings() = Unit
     val openBackgroundAutostart: (() -> Unit)? get() = null

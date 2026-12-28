@@ -27,12 +27,14 @@ BUTTON_BACKGROUND_MODES = {
 
 FONT_FAMILY_OPTIONS = (
     ("default", "Системный (по умолчанию)"),
+    ("Monocraft", "Minecraft (Monocraft)"),
     ("PT Sans", "PT Sans"),
     ("PT Serif", "PT Serif"),
     ("Ubuntu", "Ubuntu"),
     ("MonoSpace", "MonoSpace (regular)"),
 )
 FONT_ASSETS = {
+    "Monocraft": "fonts/Monocraft.ttf",
     "PT Sans": "fonts/PTSans-Regular.ttf",
     "PT Serif": "fonts/PTSerif-Regular.ttf",
     "Ubuntu": "fonts/Ubuntu-Regular.ttf",
@@ -90,6 +92,10 @@ def normalize_font_size(value):
 
 def normalize_wallpaper(value):
     return value if isinstance(value, str) and value in WALLPAPER_MODES else "none"
+
+
+def normalize_new_year(value):
+    return value if value in ("on", "off") else "auto"
 
 
 def normalize_wallpaper_intensity(value):

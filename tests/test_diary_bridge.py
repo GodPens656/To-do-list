@@ -139,6 +139,70 @@ assert not (root / ".diary-key").exists()
                     backend.wait(timeout=15)
                 self.assertEqual(0, backend.returncode)
 
+    def test_postponed_saving_rejects_past_dates(self):
+        env = {key: value for key, value in os.environ.items() if not key.startswith("DROPBOX_")}
+        today = datetime.now().date()
+        dates = [(today - timedelta(days=1)).strftime("%d-%m-%Y"), today.strftime("%d-%m-%Y"),
+                 (today + timedelta(days=1)).strftime("%d-%m-%Y")]
+        fields = dict(section="postponed", group="default", id=None, kept=[], added=[])
+
+        def invoke(directory, requests):
+            run = subprocess.run([sys.executable, str(ROOT / "diary_bridge.py"), directory],
+                                 input="\n".join(json.dumps(item) for item in requests) + "\n",
+                                 encoding="utf-8", capture_output=True, timeout=30, env=env)
+            self.assertEqual(0, run.returncode, run.stderr)
+            return list(map(json.loads, run.stdout.splitlines()))
+
+        requests = [{"action": "save", "args": dict(fields, planned=planned, text=planned)} for planned in dates]
+        requests[-1]["args"].update(info_type="deadline", deadline_days="1")
+        requests.insert(1, {"action": "snapshot"})
+        with tempfile.TemporaryDirectory() as directory:
+            rejected, empty, current, future = invoke(directory, requests)
+            self.assertEqual("Дата появления не может быть раньше сегодняшней.", rejected["error"])
+            self.assertFalse(empty["data"]["postponed"])
+            self.assertFalse(empty["data"]["tasks"])
+            self.assertIn(dates[1], [task["date"] for task in current["data"]["postponed"]])
+            original = next(task for task in future["data"]["postponed"] if task["date"] == dates[2])
+            self.assertEqual("1", original["deadline_days"])
+            edit = dict(fields, id=original["id"], text="Изменённое дело", appearance_time="23:59",
+                        info_type="deadline", deadline=dates[2], deadline_days="")
+            rejected_edit, unchanged, accepted_edit = invoke(directory, [
+                {"action": "save", "args": dict(edit, planned=dates[0])},
+                {"action": "snapshot"},
+                {"action": "save", "args": dict(edit, planned=dates[1])},
+            ])
+            self.assertEqual("Дата появления не может быть раньше сегодняшней.", rejected_edit["error"])
+            self.assertIn(original, unchanged["data"]["postponed"])
+            edited = next(task for task in accepted_edit["data"]["postponed"] if task["id"] == original["id"])
+            self.assertEqual(dates[1], edited["date"])
+            self.assertEqual("23:59", edited["appearance_time"])
+            self.assertEqual(dates[2], edited["deadline"])
+            self.assertEqual("", edited["deadline_days"])
+
+    def test_repeating_same_day_deadline_projects_on_occurrence_date(self):
+        env = {key: value for key, value in os.environ.items() if not key.startswith("DROPBOX_")}
+        first = datetime.now().date() + timedelta(days=1)
+        last = first + timedelta(days=1)
+        requests = [
+            {"action": "save", "args": dict(section="repeat_tasks", group="default", id=None, kept=[], added=[],
+                                             text="Отчёт", repeat_type="day", repeat_value="1",
+                                             info_type="deadline", deadline_days="0")},
+            {"action": "snapshot"},
+            {"action": "calendar", "args": {"start": str(first), "end": str(last)}},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            run = subprocess.run([sys.executable, str(ROOT / "diary_bridge.py"), directory],
+                                 input="\n".join(json.dumps(item) for item in requests) + "\n",
+                                 encoding="utf-8", capture_output=True, timeout=30, env=env)
+        self.assertEqual(0, run.returncode, run.stderr)
+        saved, snapshot, calendar = map(json.loads, run.stdout.splitlines())
+        template = saved["data"]["repeat_tasks"][0]
+        self.assertEqual("0", template["deadline_days"])
+        self.assertEqual(template, snapshot["data"]["repeat_tasks"][0])
+        events = calendar["data"]["entries"]
+        self.assertEqual([(str(day), kind) for day in (first, last) for kind in ("deadline", "repeat")],
+                         [(event["date"], event["kind"]) for event in events])
+
     def _round_trip(self, backend, directory):
         def call(action, **args):
             backend.stdin.write(json.dumps({"action": action, "args": args}) + "\n")
@@ -149,6 +213,12 @@ assert not (root / ".diary-key").exists()
 
         self.assertTrue(call("startup_preferences")["load_screen"])
         initial = call("snapshot")
+        self.assertEqual("auto", initial["settings"]["new_year"])
+        for choice in ("on", "off", "auto"):
+            call("setting", name="new_year", value=choice)
+            self.assertEqual(choice, call("startup_preferences")["settings"]["new_year"])
+        call("setting", name="font_family", value="Monocraft")
+        self.assertEqual("Monocraft", call("startup_preferences")["settings"]["font_family"])
         self.assertFalse(initial["cloud_configured"])
         self.assertEqual(10, initial["settings"]["shared_refresh_minutes"])
         for minutes in (1, 0, 30):
@@ -180,10 +250,13 @@ assert not (root / ".diary-key").exists()
         self.assertEqual("#123456", startup["appearance"]["accent"])
         self.assertEqual(call("snapshot")["appearance"], startup["appearance"])
         fields = dict(id=None, kept=[], added=[], group="default")
-        state = call("save", section="tasks", text="Kotlin smoke", reminder=True,
+        state = call("save", section="tasks", text="Kotlin smoke", reminder=True, task_icon="work",
+                     task_icon_color="#DC3545",
                      deadline="05-12-2080", info_type="deadline", subtasks=[{"name": "Проверка"}], **fields)
         task = state["tasks"][0]
         self.assertTrue(task["reminder"])
+        self.assertEqual("work", task["task_icon"])
+        self.assertEqual("#DC3545", task["task_icon_color"])
         step, = task["subtasks"]
         self.assertTrue(step["id"])
         self.assertFalse(step["completed"])
@@ -196,7 +269,22 @@ assert not (root / ".diary-key").exists()
         self.assertEqual("deadline", events[0]["kind"])
         self.assertTrue(call("toggle", id=task["id"], completed=True)["tasks"][0]["status"])
         self.assertFalse(call("undo")["tasks"][0]["status"])
-        group = call("group_create", name="Notebook", type="notes")["groups"][-1]
+        work = call("group_create", name="Работа", type="tasks", group_icon="work",
+                    group_icon_color="#3572DF")["groups"][-1]
+        group = call("group_create", name="Notebook", type="notes", group_icon="menu_book",
+                     group_icon_color="#20995A")["groups"][-1]
+        self.assertEqual("menu_book", group["group_icon"])
+        self.assertEqual("#20995A", group["group_icon_color"])
+        updated = call("group_edit", group_id=group["id"], name=None, group_icon="lightbulb",
+                       group_icon_color="#E67124")["groups"]
+        self.assertEqual(work, updated[-2])
+        self.assertEqual("Notebook", updated[-1]["name"])
+        self.assertEqual("lightbulb", updated[-1]["group_icon"])
+        renamed = call("group_rename", id=group["id"], name="Идеи")["groups"][-1]
+        self.assertEqual("#E67124", renamed["group_icon_color"])
+        reset = call("group_edit", group_id=work["id"], name="Офис", group_icon="",
+                     group_icon_color="#3572DF")["groups"][-2]
+        self.assertEqual(("Офис", "", ""), (reset["name"], reset["group_icon"], reset["group_icon_color"]))
         attachment = directory / "sample.txt"
         attachment.write_bytes(b"sample text")
         note_fields = fields | {"group": group["id"], "added": [{"name": attachment.name, "path": str(attachment)}]}
@@ -206,7 +294,8 @@ assert not (root / ".diary-key").exists()
         call("file", operation="attachment", path=str(exported), section="notes", group=group["id"],
              id=note["id"], attachment=note["attachments"][0]["id"])
         self.assertEqual(attachment.read_bytes(), exported.read_bytes())
-        repeat_fields = dict(section="repeat_tasks", text="Repeat", repeat_type="week", repeat_value="1, 3",
+        repeat_fields = dict(section="repeat_tasks", text="Repeat", repeat_type="week", repeat_value="1, 3", task_icon="home",
+                             task_icon_color="#20995A",
                              subtasks=[checked], info_type="execution_period", **fields)
         period = dict(days=0, start="05:30", end="06:00")
         repeat = call("save", repeat_execution=period, **repeat_fields)["repeat_tasks"][0]
@@ -217,6 +306,8 @@ assert not (root / ".diary-key").exists()
         repeat = call("save", repeat_execution=next_day_period,
                       **(repeat_fields | {"id": repeat["id"]}))["repeat_tasks"][0]
         self.assertEqual(repeat["repeat_execution"], next_day_period)
+        self.assertEqual("home", repeat["task_icon"])
+        self.assertEqual("#20995A", repeat["task_icon_color"])
         until = (datetime.now().date() + timedelta(days=4)).strftime("%d-%m-%Y")
         paused = call("repeat_disabled", id=repeat["id"], disabled=True, until=until)["repeat_tasks"][0]
         self.assertTrue(paused["disabled"])
@@ -224,15 +315,27 @@ assert not (root / ".diary-key").exists()
         self.assertEqual(call("snapshot")["repeat_tasks"][0], paused)
         self.assertEqual(call("repeat_disabled", id=repeat["id"], disabled=False)["repeat_tasks"][0], repeat)
         later = call("save", section="postponed", text="Later", planned="05-12-2080",
-                     appearance_time="17:45", subtasks=[checked], **fields)["postponed"]
+                     appearance_time="17:45", subtasks=[checked], task_icon="school",
+                     task_icon_color="#123ABC", **fields)["postponed"]
+        self.assertEqual("school", later[0]["task_icon"])
         self.assertEqual(later[0]["subtasks"], [checked])
         self.assertEqual(later[0]["appearance_time"], "17:45")
         archive = directory / "backup.zip"
         call("file", operation="export", path=str(archive))
         self.assertFalse(call("delete", section="tasks", group="default", id=task["id"])["tasks"])
-        restored = call("file", operation="import", path=str(archive))["tasks"][0]
+        imported = call("file", operation="import", path=str(archive))
+        self.assertEqual(dict(renamed, note_count=1), imported["groups"][-1])
+        restored = imported["tasks"][0]
         self.assertEqual(task["id"], restored["id"])
         self.assertEqual([checked], restored["subtasks"])
+        self.assertEqual("work", restored["task_icon"])
+        self.assertEqual("#DC3545", restored["task_icon_color"])
+        for icon, color in (("work", "#3572DF"), ("work", ""), ("event", "#DC3545"), ("", "#DC3545")):
+            edited = call("save", section="tasks", text="Kotlin smoke", task_icon=icon, task_icon_color=color,
+                          deadline=task["deadline"], info_type=task["info_type"],
+                          **(fields | {"id": task["id"]}))["tasks"][0]
+            self.assertEqual(icon, edited["task_icon"])
+            self.assertEqual(color if icon else "", edited["task_icon_color"])
 
         night = call("save", section="tasks", text="Last hour", info_type="execution_period",
                      execution_start="2080-12-05T23:00", execution_end="2080-12-06T00:00", **fields)["tasks"]
@@ -282,10 +385,14 @@ assert not (root / ".diary-key").exists()
         schedules["repeat_tasks"].append({
             "id": "daily", "name": "Ежедневное дело", "group": "work", "last_date": "01-01-2000",
             "repeat_type": "day", "repeat_value": 1, "priority": "Важно", "reminder": True,
+            "task_icon": repeat["task_icon"],
+            "task_icon_color": repeat["task_icon_color"],
             "info_type": "execution_period", "repeat_execution": repeat["repeat_execution"],
         })
         schedules["postponed"].append({
             "id": "later", "name": "Отложенное дело", "group": "work", "date": "01-01-2000",
+            "task_icon": later[0]["task_icon"],
+            "task_icon_color": later[0]["task_icon_color"],
         })
         archive.write_bytes(create_data_archive(schedules))
         call("file", operation="import", path=str(archive))
@@ -294,6 +401,10 @@ assert not (root / ".diary-key").exists()
         generated = {task["schedule_origin"]["template_id"]: task for task in state["tasks"]}
         self.assertEqual({"daily", "later"}, generated.keys())
         daily = generated["daily"]
+        self.assertEqual("home", daily["task_icon"])
+        self.assertEqual("school", generated["later"]["task_icon"])
+        self.assertEqual("#20995A", daily["task_icon_color"])
+        self.assertEqual("#123ABC", generated["later"]["task_icon_color"])
         self.assertEqual("work", daily["group"])
         self.assertTrue(daily["is_repeat"])
         self.assertEqual("Важно", daily["priority"])

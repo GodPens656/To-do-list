@@ -15,7 +15,7 @@ if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') {
     throw 'Check APP_VERSION in Backend/version.py'
 }
 
-$gradleArgs = @('-p', $PSScriptRoot, "-PdiaryPython=$python", '-PdiaryIncludeSecret=false')
+$gradleArgs = @('-p', $PSScriptRoot, "-PdiaryPython=$python")
 if ($Offline) { $gradleArgs += '--offline' }
 $files = @{}
 $name = "Diary-Compose-$version"

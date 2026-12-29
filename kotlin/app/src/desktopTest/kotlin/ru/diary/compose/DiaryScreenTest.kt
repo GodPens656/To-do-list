@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
@@ -234,6 +235,77 @@ class DiaryScreenTest {
     }
 
     @Test
+    fun draggingSubtaskDoesNotMoveTheParentCard() = runBlocking {
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(PreviewPlatform(false), scope)
+        val steps = listOf(Subtask("Шаг", completed = true).withRowId(), Subtask("Шаг").withRowId())
+        val changes = mutableListOf<List<Subtask>>()
+        var movedParent = false
+        val scene = ImageComposeScene(420, 500, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(DiaryState(settings = jsonObject("dialog_animations" to false)), false) {
+                ReorderableCardList(controller, listOf("first", "second"), { it }, "tasks",
+                    Modifier.fillMaxSize(), onReorder = { movedParent = true }, empty = {}) { _, id ->
+                    if (id == "first") SubtaskList(controller, steps, false) { changes.add(it) }
+                    else Box(Modifier.fillMaxWidth().height(80.dp))
+                }
+            }
+        }
+        try {
+            scene.render(0).close()
+            scene.mouse(PointerEventType.Press, 120f, 20f)
+            scene.mouse(PointerEventType.Release, 120f, 20f)
+            for (frame in 1L..16L) scene.render(frame * 20_000_000L).close()
+            scene.mouse(PointerEventType.Press, 120f, 60f)
+            delay(650)
+            scene.mouse(PointerEventType.Move, 120f, 270f)
+            scene.render(360_000_000L).close()
+            scene.mouse(PointerEventType.Release, 120f, 270f)
+            scene.render(400_000_000L).close()
+            assertEquals(listOf(steps.reversed()), changes)
+            assertFalse(movedParent)
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun draggingRepeatCardSavesTemplateOrder() = checkScheduledDrag("repeat_tasks")
+
+    @Test
+    fun draggingPostponedCardSavesTemplateOrder() = checkScheduledDrag("postponed")
+
+    private fun checkScheduledDrag(section: String) = runBlocking {
+        val entries = listOf(Entry("a", name = "Первое"), Entry("b", name = "Второе"))
+        val state = if (section == "postponed") DiaryState(postponed = entries) else DiaryState(repeats = entries)
+        val requests = Channel<String>(Channel.UNLIMITED)
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val controller = DiaryController(PreviewPlatform(false) { request ->
+            requests.send(request)
+            """{"data":{}}"""
+        }, scope)
+        val scene = ImageComposeScene(480, 520, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(state, false) { SpecialTasksPage(controller, state, section) }
+        }
+        try {
+            scene.render(0).close()
+            scene.render(30_000_000L).close()
+            scene.mouse(PointerEventType.Press, 120f, 160f)
+            delay(650)
+            scene.mouse(PointerEventType.Move, 120f, 350f)
+            scene.render(60_000_000L).close()
+            scene.mouse(PointerEventType.Release, 120f, 350f)
+            val request = diaryJson.parseToJsonElement(withTimeout(5_000) { requests.receive() }).jsonObject
+            assertEquals("reorder", request.value("action"))
+            assertEquals(jsonObject("section" to section, "group" to null, "ids" to listOf("b", "a")),
+                request["args"])
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun draggingTaskFollowsMouseAndSavesOneReorderOnRelease() = runBlocking {
         val group = Group("work", "Работа", splitByDates = false)
         val tasks = List(3) { Entry("${it + 1}", name = "Дело ${it + 1}", group = group.id) }
@@ -418,6 +490,25 @@ class DiaryScreenTest {
             scene.close()
             scope.cancel()
         }
+    }
+
+    @Test
+    fun repeatEditorUsesClickDateAndKeepsTaskDetails() {
+        val click = LocalDate(2026, 12, 30)
+        val task = Entry("original", name = "Отчёт", group = "work", created = "12-12-2026",
+            infoType = "deadline", deadline = "02-01-2027", reminder = true, taskIcon = "home",
+            subtasks = listOf(Subtask("Проверить", "one", true)))
+        val editor = task.repeatEditor(click)
+        assertEquals(null, editor.entry)
+        val seed = checkNotNull(editor.repeatSeed)
+        assertEquals("3", seed.deadlineDays)
+        assertEquals("", seed.deadline)
+        assertEquals("home", seed.taskIcon)
+        assertTrue(seed.reminder)
+        assertEquals(listOf(Subtask("Проверить")), seed.subtasks)
+        assertEquals("0", task.copy(deadline = "29-12-2026").repeatEditor(click).repeatSeed?.deadlineDays)
+        val period = task.copy(infoType = "execution_period", starts = "2026-12-31T23:15", ends = "2027-01-01T01:00")
+        assertEquals(RepeatExecution(1, "23:15", "01:00"), period.repeatEditor(click).repeatSeed?.repeatExecution)
     }
 
     @Test
@@ -1114,6 +1205,51 @@ class DiaryScreenTest {
     }
 
     @Test
+    fun actionLensFollowsPressAcrossButtonsAndHidesOnRelease() {
+        val lens = ActionLens(2)
+        val scene = ImageComposeScene(100, 140, coroutineContext = Dispatchers.Unconfined) {
+            DiaryTheme(DiaryState(settings = jsonObject("theme_effect" to "liquid_glass_half")), true) {
+                Column(Modifier.fillMaxSize().padding(10.dp).actionLens(lens, vertical = true)) {
+                    repeat(2) { Box(lens.slot(it).fillMaxSize().weight(1f)) }
+                }
+            }
+        }
+        try {
+            scene.render(0L).close()
+            scene.sendPointerEvent(PointerEventType.Press, Offset(50f, 40f), type = PointerType.Touch)
+            assertTrue(lens.visible)
+            assertEquals(30f, lens.target?.center?.y)
+            scene.render(100_000_000L).close()
+            scene.sendPointerEvent(PointerEventType.Move, Offset(50f, 100f), type = PointerType.Touch)
+            assertEquals(90f, lens.target?.center?.y)
+            scene.render(200_000_000L).close()
+            scene.render(300_000_000L).close()
+            scene.sendPointerEvent(PointerEventType.Release, Offset(50f, 100f), type = PointerType.Touch)
+            assertFalse(lens.visible)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun firstLaunchNoticePrecedesAccountAndTutorial() = runBlocking {
+        val platform = PreviewPlatform(true) { """{"data":{"cloud_configured":true}}""" }
+        val first = DiaryController(object : DiaryPlatform by platform {
+            override val firstLaunch = true
+        }, this)
+        first.update()
+        first.startupDialogs()
+        assertTrue(first.showLoginNotice)
+        assertFalse(first.offerTutorial)
+        assertEquals("home", first.page)
+        first.dismissLoginNotice()
+        first.startupDialogs()
+        assertFalse(first.showLoginNotice)
+        assertEquals("account", first.page)
+        assertFalse(DiaryController(platform, this).showLoginNotice)
+    }
+
+    @Test
     fun tutorialRepeatsUntilCompletedOrRemindersDisabled() = runBlocking {
         for ((start, dontRemind, finish) in listOf(
             Triple(false, false, false), Triple(true, false, false), Triple(true, false, true),
@@ -1272,6 +1408,9 @@ class DiaryScreenTest {
                     assertEquals(tip, tour.current)
                     repeat(10) { scene.render(frame++ * 80_000_000L).close() }
                     val rect = checkNotNull(tour.highlight) { "Нет подсветки $tip ($w)" }
+                    if (tip == Tip.RepeatRule) {
+                        assertTrue(rect.height >= 48f, "Обрезан выбор типа повторения ($w): $rect")
+                    }
                     assertTrue(rect.width > 20 && rect.height > 20 && rect.top >= 0 && rect.bottom <= h,
                         "Подсветка $tip ($w) за пределами экрана: $rect")
                     val panel = tour.panel

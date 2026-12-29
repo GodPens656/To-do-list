@@ -138,8 +138,7 @@ def stage_android_project(destination, module_name):
     app.mkdir()
     shutil.copy2(PROJECT_ROOT / "android/pyproject.toml", destination / "pyproject.toml")
     shutil.copy2(PROJECT_ROOT / f"{Path(module_name or 'main').stem}.py", app)
-    if (PROJECT_ROOT / "secret.py").is_file():
-        shutil.copy2(PROJECT_ROOT / "secret.py", app)
+    shutil.copy2(PROJECT_ROOT / "secret.py", app)
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
     for name in ("Backend", "Frontend", "assets"):
         shutil.copytree(PROJECT_ROOT / name, app / name, ignore=ignore)

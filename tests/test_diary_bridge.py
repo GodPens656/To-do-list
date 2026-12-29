@@ -139,6 +139,39 @@ assert not (root / ".diary-key").exists()
                     backend.wait(timeout=15)
                 self.assertEqual(0, backend.returncode)
 
+    def test_repeat_today_copies_files_and_preserves_paused_rule(self):
+        env = {key: value for key, value in os.environ.items() if not key.startswith("DROPBOX_")}
+        with tempfile.TemporaryDirectory() as directory, subprocess.Popen(
+            [sys.executable, str(ROOT / "diary_bridge.py"), directory],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", text=True, env=env,
+        ) as backend:
+            def call(action, **args):
+                backend.stdin.write(json.dumps({"action": action, "args": args}) + "\n")
+                backend.stdin.flush()
+                return json.loads(backend.stdout.readline())["data"]
+
+            file = Path(directory) / "sample.txt"
+            file.write_bytes(b"test")
+            fields = dict(group="default", id=None, text="Звонок")
+            source = call("save", section="tasks", kept=[], added=[{"name": file.name, "path": str(file)}],
+                          **fields)["tasks"][0]
+            template = call("save", section="repeat_tasks", repeat_type="day", repeat_value="3",
+                            info_type="deadline", deadline_days="2", reminder=True, added=[],
+                            kept=[source["attachments"][0]["id"]], copy_attachments_from=source["id"],
+                            **fields)["repeat_tasks"][0]
+            paused = call("repeat_disabled", id=template["id"], disabled=True)["repeat_tasks"]
+            for count in (1, 2):
+                result = call("repeat_today", id=template["id"])
+                self.assertEqual(paused, result["repeat_tasks"])
+                copies = [t for t in result["tasks"] if t.get("repeat_template_id") == template["id"]]
+                self.assertEqual(count, len({t["id"] for t in copies}))
+                for task in copies:
+                    self.assertTrue(task["reminder"])
+                    self.assertEqual(source["attachments"], task["attachments"])
+                    created = datetime.strptime(task["created_date"], "%d-%m-%Y")
+                    self.assertEqual((created + timedelta(days=2)).strftime("%d-%m-%Y"), task["deadline"])
+            backend.stdin.close()
+
     def test_postponed_saving_rejects_past_dates(self):
         env = {key: value for key, value in os.environ.items() if not key.startswith("DROPBOX_")}
         today = datetime.now().date()

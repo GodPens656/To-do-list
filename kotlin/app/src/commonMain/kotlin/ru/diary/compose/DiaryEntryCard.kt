@@ -73,14 +73,19 @@ internal fun rememberTaskCompletions(tasks: List<Entry>, motion: Boolean): Map<S
 
     val progress = mutableMapOf<String, State<Float>>()
     for (id in completing) key(id) {
-        val animation = remember { Animatable(0f) }
-        progress[id] = animation.asState()
-        LaunchedEffect(Unit) {
-            animation.animateTo(1f, tween(420, easing = LinearEasing))
-            waiting = waiting - id
-        }
+        progress[id] = completionAnimation { waiting = waiting - id }
     }
     return progress
+}
+
+@Composable
+internal fun completionAnimation(onFinished: () -> Unit): State<Float> {
+    val animation = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        animation.animateTo(1f, tween(420, easing = LinearEasing))
+        onFinished()
+    }
+    return animation.asState()
 }
 
 internal fun Modifier.completionHighlight(progress: State<Float>?, tint: Color): Modifier {
@@ -132,8 +137,11 @@ internal fun EntryCard(
                 }
                 if (entry.subtasks.isNotEmpty()) {
                     key(entry.id) {
-                        SubtaskList(controller, entry.subtasks, section == "repeat_tasks") { items ->
-                            controller.perform("subtasks", "section" to section, "id" to entry.id, "subtasks" to items.toFields())
+                        val save: suspend (List<Subtask>) -> Unit = { items ->
+                            controller.update("subtasks", "section" to section, "id" to entry.id, "subtasks" to items.toFields())
+                        }
+                        SubtaskList(controller, entry.subtasks, section == "repeat_tasks", reorder = save) { items ->
+                            controller.work { save(items) }
                         }
                     }
                 }
@@ -335,15 +343,21 @@ internal fun EntryMenu(controller: DiaryController, entry: Entry, section: Strin
                 close { beforeChange(); controller.editor = EditorData(section, entry.group, entry) }
             }
             MenuAction("Скопировать", DiarySymbol.CONTENT_COPY) { close { scope.launch { controller.platform.copyText(entry.title) } } }
-            if (section == "tasks") MenuAction("Сделать повторяющимися", DiarySymbol.REPEAT) {
-                close {
-                    beforeChange()
-                    controller.editor = EditorData("repeat_tasks", entry.group, seedText = entry.title,
-                        seedSubtasks = entry.subtasks.map { Subtask(it.name) }, seedIcon = entry.taskIcon,
-                        seedIconColor = entry.taskIconColor)
+            if (section == "tasks") {
+                val template = controller.state?.repeats?.firstOrNull { it.id == entry.repeatTemplateId }
+                val label = if (template == null) "Сделать повторяющимися" else "Изменить повторяющееся"
+                MenuAction(label, DiarySymbol.REPEAT) {
+                    close {
+                        beforeChange()
+                        controller.editor = if (template == null) entry.repeatEditor(today())
+                            else EditorData("repeat_tasks", template.group, template)
+                    }
                 }
             }
             if (section == "repeat_tasks") {
+                MenuAction("Повторить сегодня", DiarySymbol.REPEAT) {
+                    close { controller.perform("repeat_today", "id" to entry.id) }
+                }
                 val pauseLabel = when {
                     entry.pausedUntil.isNotEmpty() -> "Изменить дату паузы"
                     entry.disabled -> "Возобновить с даты…"

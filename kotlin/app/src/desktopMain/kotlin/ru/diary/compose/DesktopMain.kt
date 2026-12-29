@@ -98,6 +98,12 @@ private class DesktopDiary : DiaryPlatform {
     private val profileRoot = desktopProfileRoot(source, System.getenv("DIARY_DATA_DIR"))
     private var dataRoot = profileRoot
     override val needsSetup = false
+    override val firstLaunch = !profileRoot.resolve("settings/settings.txt").isFile &&
+        !profileRoot.resolve("dropbox-profile/settings/settings.txt").isFile &&
+        runCatching {
+            profileRoot.mkdirs()
+            profileRoot.resolve(".diary-launched").createNewFile()
+        }.getOrDefault(false)
     var back: (() -> Unit)? = null
     private var child: Process? = null
     private var reader: BufferedReader? = null

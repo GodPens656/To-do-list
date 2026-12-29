@@ -15,7 +15,14 @@ val desktopResources = layout.buildDirectory.dir("desktopResources")
 val generatedIconResources = layout.buildDirectory.dir("diaryAndroidResources")
 val bundledDropboxAssets = layout.buildDirectory.dir("diaryPrivateAssets")
 val bundledDropboxConfig = providers.gradleProperty("diaryDropboxConfig").orNull?.let { file(it) }
-val includeSecret = providers.gradleProperty("diaryIncludeSecret").map(String::toBooleanStrict).orElse(true)
+val diarySecret = repository.file("secret.py")
+val checkDiarySecret by tasks.registering {
+    doLast {
+        require(diarySecret.asFile.isFile && diarySecret.asFile.length() > 0) {
+            "Для сборки нужен непустой secret.py в корне проекта."
+        }
+    }
+}
 val configuredPython = providers.gradleProperty("diaryPython").filter { it.isNotBlank() }
 val pythonExecutable = configuredPython.orElse("python")
 val desktopMainClass = "ru.diary.compose.DesktopMainKt"
@@ -123,9 +130,9 @@ if (bundledDropboxConfig != null) {
 val stageDropboxConfig by tasks.registering(Sync::class) {
     if (bundledDropboxConfig != null) {
         from(bundledDropboxConfig) { rename { "diary-config.json" } }
-    } else if (includeSecret.get()) {
-        from(repository.file("secret.py"))
     }
+    dependsOn(checkDiarySecret)
+    from(diarySecret)
     into(bundledDropboxAssets)
 }
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(stageDropboxConfig) }
@@ -183,7 +190,8 @@ val bundleDesktopBackend by tasks.registering(Exec::class) {
 }
 
 val stageDesktopSecret by tasks.registering(Sync::class) {
-    if (includeSecret.get()) from(repository.file("secret.py"))
+    dependsOn(checkDiarySecret)
+    from(diarySecret)
     into(desktopResources.map { it.dir("windows/defaults") })
 }
 

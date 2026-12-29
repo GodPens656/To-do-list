@@ -106,6 +106,8 @@ class MainActivity : ComponentActivity() {
         }
         private val dataRoot = filesDir.resolve("diary")
         private val setupMarker = dataRoot.resolve(".setup")
+        override val firstLaunch = !dataRoot.resolve("settings/settings.txt").isFile &&
+            runCatching { noBackupFilesDir.resolve("diary-launched").createNewFile() }.getOrDefault(false)
         private val dropboxConfig = dataRoot.resolve("diary-config.json")
         private val bundledSecret = dataRoot.resolve("secret.py")
         override val needsSetup get() = !setupMarker.isFile && !dropboxConfig.isFile && !bundledSecret.isFile

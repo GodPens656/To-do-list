@@ -45,6 +45,7 @@ internal data class Entry(
     @SerialName("appearance_time") val appearanceTime: String = "",
     @SerialName("execution_start") val starts: String = "",
     @SerialName("execution_end") val ends: String = "",
+    @SerialName("repeat_template_id") val repeatTemplateId: String = "",
     @SerialName("repeat_execution") val repeatExecution: RepeatExecution? = null,
     @SerialName("info_type") val infoType: String = "created_date",
     @SerialName("repeat_type") val repeatType: String = "day",
@@ -143,6 +144,7 @@ internal data class LocalFile(val name: String, val path: String)
 internal interface DiaryPlatform {
     val mobile: Boolean
     val needsSetup: Boolean
+    val firstLaunch: Boolean get() = false
     suspend fun exchange(request: String): String
     suspend fun applyReminders(plan: ReminderPlan)
     fun testReminder()

@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
@@ -26,7 +28,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.launch
+
+private class DragGate {
+    var childPressed = false
+}
+
+private val LocalDragGate = staticCompositionLocalOf<DragGate?> { null }
 
 @Composable
 internal fun <T> ReorderableCardList(
@@ -35,8 +44,12 @@ internal fun <T> ReorderableCardList(
     padding: PaddingValues = PaddingValues(0.dp), active: Boolean = true, searched: Boolean = false,
     orderKey: Any = items, canMove: (T, T) -> Boolean = { _, _ -> true },
     hasDivider: (Int) -> Boolean = { false },
+    spacing: Dp = 8.dp, onReorder: (suspend (List<T>) -> Unit)? = null,
     empty: @Composable () -> Unit, card: @Composable (Int, T) -> Unit,
 ) {
+    val gate = remember { DragGate() }
+    val parent = LocalDragGate.current
+    val saveOrder by rememberUpdatedState(onReorder)
     val colors = LocalDiaryColors.current
     val motion = LocalDiaryMotion.current
     val scope = rememberCoroutineScope()
@@ -53,9 +66,11 @@ internal fun <T> ReorderableCardList(
             preview = null
         } else {
             // Keep the preview in place while the backend commits, including on slow devices.
+            val reorder = saveOrder
             controller.work {
                 try {
-                    controller.update("reorder", "section" to section,
+                    if (reorder != null) reorder(drag.entries)
+                    else controller.update("reorder", "section" to section,
                         "group" to groupId, "ids" to ids)
                 } finally {
                     if (preview === drag) preview = null
@@ -78,10 +93,24 @@ internal fun <T> ReorderableCardList(
     }
 
     // Listen on the viewport so replacing or recycling a row cannot interrupt the gesture.
+    // Both nested long-press detectors see the down before either consumes movement.
+    val nested = if (parent == null || !active || items.size < 2) Modifier else Modifier.pointerInput(parent) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            parent.childPressed = true
+            try {
+                do {
+                    val event = awaitPointerEvent()
+                } while (event.changes.any { it.pressed })
+            } finally {
+                parent.childPressed = false
+            }
+        }
+    }
     val gestures = if (!active || items.size < 2) Modifier else Modifier.pointerInput(orderKey, groupId, motion) {
         detectDragGesturesAfterLongPress(
             onDragStart = start@{ point ->
-                if (preview != null) return@start
+                if (preview != null || gate.childPressed) return@start
                 val layout = list.layoutInfo
                 val y = point.y - layout.beforeContentPadding
                 val row = layout.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }
@@ -124,8 +153,8 @@ internal fun <T> ReorderableCardList(
         layer.shadowElevation = 10.dp.toPx() * lift
         drawLayer(layer)
     }
-    LazyColumn(modifier.then(gestures).then(overlay), state = list, contentPadding = padding,
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(modifier.then(nested).then(gestures).then(overlay), state = list, contentPadding = padding,
+        verticalArrangement = Arrangement.spacedBy(spacing)) {
         itemsIndexed(visible, key = { _, entry -> key(entry) }) { index, entry ->
             val drag = current?.takeIf { it.id == key(entry) }
             val placement = if (motion && drag == null && (!searched || current != null)) Modifier.animateItem(
@@ -139,7 +168,9 @@ internal fun <T> ReorderableCardList(
                     layer.record { this@drawWithContent.drawContent() }
                     layer.setRoundRectOutline(cornerRadius = 16.dp.toPx())
                 }
-                Box(capture) { card(index, entry) }
+                Box(capture) {
+                    CompositionLocalProvider(LocalDragGate provides gate) { card(index, entry) }
+                }
             }
         }
         if (items.isEmpty()) item { empty() }

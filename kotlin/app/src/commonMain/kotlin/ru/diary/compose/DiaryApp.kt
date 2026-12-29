@@ -79,6 +79,9 @@ internal class DiaryController(
     private val scope: CoroutineScope,
 ) {
     val messages = SnackbarHostState()
+    var showLoginNotice by mutableStateOf(platform.firstLaunch)
+        private set
+    fun dismissLoginNotice() { showLoginNotice = false }
     var state by mutableStateOf<DiaryState?>(null)
         private set
     var ready by mutableStateOf(!platform.needsSetup)
@@ -169,7 +172,7 @@ internal class DiaryController(
 
     suspend fun startupDialogs() {
         val current = state ?: return
-        if (current.locked || startupChecked) return
+        if (current.locked || startupChecked || showLoginNotice) return
         if (!current.settings.flag(TUTORIAL_COMPLETED) && current.cloudConfigured &&
             current.account.isBlank() && page == "home" && editor == null) open("account")
         if (current.settings.flag("notifications_enabled")) platform.requestInitialNotificationPermission()
@@ -447,7 +450,7 @@ internal fun DiaryApp(
             controller.dismissAward()
         }
     }
-    LaunchedEffect(controller, state.locked, state.version) {
+    LaunchedEffect(controller, state.locked, state.version, controller.showLoginNotice) {
         if (state.version.isNotEmpty() && !state.locked) controller.startupDialogs()
     }
     LaunchedEffect(state.locked, state.version) {
@@ -539,6 +542,13 @@ internal fun DiaryApp(
                     controller.award?.let { award ->
                         AchievementNotice(award, Modifier.align(Alignment.BottomCenter).padding(12.dp), controller::dismissAward)
                     }
+                }
+                if (controller.showLoginNotice) {
+                    DiaryDialog(onDismissRequest = controller::dismissLoginNotice,
+                        title = { Text("Вход в дневник") },
+                        text = { Text("Если вы раньше использовали дневник, то вам нужно заново авторизоваться уже здесь, т.к. в новой версии данные приложений отличаются") },
+                        confirmButton = { DiaryAction("Понятно", primary = true, onClick = controller::dismissLoginNotice) })
+                    return@DiaryBackdrop
                 }
                 controller.image?.let { ImagePreviewDialog(controller, it) }
                 if (controller.offerTutorial) TutorialInvitation(controller)

@@ -68,8 +68,8 @@ PyInstaller и Inno Setup 6, для Android — SDK, как описано ни�
 отладочный APK с локальным ключом. Для установки поверх него сохраните
 тот же ключ. Для публикации используйте инструкцию по релизной подписи ниже.
 
-Скрипт исключает `secret.py` из обеих сборок. При чистой установке
-настройте Dropbox в приложении, если нужна синхронизация.
+Обе сборки обязательно включают `secret.py` из корня проекта. Без него сборка остановится.
+Файл содержит секретные данные. Не публикуйте APK и EXE.
 
 ## Сборка EXE-установщика для Windows
 
@@ -102,13 +102,11 @@ $env:INNO_SETUP_COMPILER = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 Переменная окружения `DIARY_DATA_DIR` имеет приоритет над этим параметром.
 Запуск из исходников по-прежнему использует каталог проекта.
 
-Установщик по умолчанию включает `secret.py` из корня проекта, если файл
-существует. При первом запуске с чистым профилем Дневник использует его для
+Установщик включает `secret.py` из корня проекта. При первом запуске с чистым профилем Дневник использует его для
 входа в Dropbox. При обновлении локального профиля Windows Дневник копирует
 дела, заметки и настройки в подпапку `dropbox-profile` выбранной папки данных и открывает
 его после переноса. Исходные данные и локальный ключ сохраняются в прежней
 папке. Такой установщик содержит ключ шифрования и токены Dropbox.
-Для распространения соберите EXE с параметром `-PdiaryIncludeSecret=false`.
 
 Для обновления увеличьте `APP_VERSION` в `Backend/version.py` и соберите EXE.
 Закройте Дневник и запустите новый EXE поверх установленной версии. Мастер
@@ -144,10 +142,9 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 Оба APK включают среду Python 3.13 и библиотеки и требуют Android 8.0 или новее.
 Установите APK через `adb install -r <путь-к-APK>` или откройте файл на телефоне.
 
-Gradle по умолчанию добавляет `secret.py` из корня проекта, если файл существует.
+Gradle добавляет в APK обязательный `secret.py` из корня проекта.
 На чистой установке Дневник сразу использует эти настройки для входа в Dropbox.
-APK с `secret.py` содержит ключ шифрования и токены Dropbox. Для APK,
-который будут распространять, добавьте `-PdiaryIncludeSecret=false`.
+APK с `secret.py` содержит ключ шифрования и токены Dropbox. Не публикуйте APK.
 
 Для отладки в Android Studio откройте папку `kotlin`, дождитесь синхронизации
 Gradle, выберите конфигурацию `app` и устройство, затем нажмите **Run**.
@@ -160,8 +157,8 @@ Gradle, выберите конфигурацию `app` и устройство,
 а псевдоним в `DIARY_KEY_ALIAS`. Соберите APK:
 
 ```powershell
-.\kotlin\gradlew.bat -p .\kotlin :app:assembleUniversalRelease "-PdiaryPython=$diaryPython" "-PdiaryVersionCode=2" -PdiaryIncludeSecret=false
-.\kotlin\gradlew.bat -p .\kotlin :app:assembleArm64Release "-PdiaryPython=$diaryPython" "-PdiaryVersionCode=2" -PdiaryIncludeSecret=false
+.\kotlin\gradlew.bat -p .\kotlin :app:assembleUniversalRelease "-PdiaryPython=$diaryPython" "-PdiaryVersionCode=2"
+.\kotlin\gradlew.bat -p .\kotlin :app:assembleArm64Release "-PdiaryPython=$diaryPython" "-PdiaryVersionCode=2"
 ```
 
 Подписанные файлы находятся в `kotlin/app/build/outputs/apk`:
@@ -182,14 +179,14 @@ Gradle, выберите конфигурацию `app` и устройство,
 клиент Windows подойдёт тот же архив.
 
 При запуске Windows из исходников бэкенд читает `secret.py` из корня проекта.
-Для сборки без `secret.py` можно создать приватный `diary-config.json` из
+При необходимости можно создать приватный `diary-config.json` из
 этого же файла отдельно от дистрибутива.
 
 ```powershell
 py -3.13 .\kotlin\prepare_dropbox_config.py
 ```
 
-Если в Android-сборку не включён `secret.py`, на первом экране выберите
+Если на Android появился экран начальной настройки, выберите
 **Подключить Dropbox из файла** и откройте `diary-config.json`. Для установленной версии Windows
 поместите файл в `%LOCALAPPDATA%\Diary` до первого запуска.
 Для существующего аккаунта используйте прежнюю фразу шифрования.

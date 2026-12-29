@@ -1,10 +1,12 @@
 package ru.diary.compose
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -122,9 +124,35 @@ internal class DiaryTutorial(
 
 private class TutorialTarget(val tip: Tip) {
     var bounds by mutableStateOf<Rect?>(null)
+    var editorViewport: LayoutCoordinates? = null
+    var editorScroll: ScrollState? = null
+    var field: LayoutCoordinates? = null
+
+    suspend fun revealEditorField(): Boolean {
+        val scroll = editorScroll ?: return false
+        val viewport = editorViewport?.takeIf { it.isAttached } ?: return false
+        val item = field?.takeIf { it.isAttached } ?: return false
+        // Measure the whole field, even when it is outside the scrollable area.
+        val rect = viewport.localBoundingBoxOf(item, clipBounds = false)
+        val height = viewport.size.height
+        if (rect.top < 0f || rect.bottom > height) {
+            scroll.scrollBy(if (rect.height >= height) rect.top else rect.center.y - height / 2f)
+        }
+        return true
+    }
 }
 
 private val LocalTarget = compositionLocalOf<TutorialTarget?> { null }
+
+@Composable
+internal fun Modifier.editorVerticalScroll(): Modifier {
+    val scroll = rememberScrollState()
+    val target = LocalTarget.current ?: return verticalScroll(scroll)
+    return onPlaced {
+        target.editorViewport = it
+        target.editorScroll = scroll
+    }.verticalScroll(scroll)
+}
 
 internal fun Modifier.tutorialTarget(tip: Tip): Modifier = composed {
     val target = LocalTarget.current
@@ -132,12 +160,14 @@ internal fun Modifier.tutorialTarget(tip: Tip): Modifier = composed {
     val requester = remember { BringIntoViewRequester() }
     LaunchedEffect(target) {
         withFrameNanos { }
+        if (target.revealEditorField()) return@LaunchedEffect
         requester.bringIntoView()
         withFrameNanos { }
         requester.bringIntoView()
     }
     bringIntoViewRequester(requester).onGloballyPositioned {
         target.bounds = it.boundsInRoot().takeUnless(Rect::isEmpty)
+        target.field = it
     }
 }
 

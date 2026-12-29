@@ -16,6 +16,31 @@ class RepeatPauseTest(unittest.TestCase):
         self.cloud.check_user_data.return_value = False
         self.backend = Backend2(cloud=self.cloud)
 
+    def test_filtered_reorder_updates_today_and_future_batches_and_can_be_undone(self):
+        backend = self.backend
+        a, hidden, b = [backend.create_repeat_task(name, "day", 1) for name in ("A", "Hidden", "B")]
+        self.today.return_value = date(2026, 12, 29)
+        backend.check_repeat_tasks()
+        self.today.return_value = today = date(2026, 12, 30)
+        backend.check_repeat_tasks()
+        backend.repeat_today(a)
+        backend.back.saveB("Ordinary")
+        before = backend._load()
+        self.assertFalse(backend.back.reorder_repeat_tasks([b, "missing"], today))
+        self.assertTrue(backend.back.reorder_repeat_tasks([b, a], today))
+        after = backend._load()
+        self.assertEqual([b, hidden, a], [t["id"] for t in after["repeat_tasks"]])
+        expected = before["tasks"].copy()
+        expected[3], expected[5] = expected[5], expected[3]
+        self.assertEqual(expected, after["tasks"])
+        self.assertTrue(backend.back.undo_last_action())
+        self.assertEqual(before, backend._load())
+
+        self.assertTrue(backend.back.reorder_repeat_tasks([b, a], today))
+        self.today.return_value = date(2026, 12, 31)
+        backend.check_repeat_tasks()
+        self.assertEqual(["B", "Hidden", "A"], [t["name"] for t in backend._load()["tasks"][-3:]])
+
     def test_same_day_deadline_is_preserved_and_applied_to_every_occurrence(self):
         backend = self.backend
         task = backend.create_repeat_task("Отчёт", "day", 1, metadata={"info_type": "deadline", "deadline_days": 0})

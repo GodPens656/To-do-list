@@ -1,4 +1,4 @@
-"""Shared tasks and notes; membership and display settings belong to each client."""
+"""Shared tasks and notes; membership stays local to each account."""
 
 import io
 import json
@@ -67,10 +67,46 @@ def replace_shared_items(data, group, items):
         replace_ordinary_tasks(data, group["id"], items)
 
 
-def shared_payload(items, group_type):
-    # Keep the existing file path and task-list format. A typed envelope makes
-    # notes (including empty groups) distinguishable and creation atomic.
-    value = {"type": "notes", "notes": items} if group_type == "notes" else items
+GROUP_FIELDS = {
+    "group_icon": str, "group_icon_color": str, "default_task_filter": dict,
+    "split_by_dates": bool, "show_created_date": bool,
+    "show_completion_counter": bool, "show_group_title": bool,
+}
+
+
+def shared_settings(group):
+    settings = {key: group[key] for key, kind in GROUP_FIELDS.items()
+                if isinstance(group.get(key), kind)}
+    if "default_task_filter" in settings:
+        filters = settings["default_task_filter"]
+        settings["default_task_filter"] = {key: filters[key] for key in ("sort", "status_sort")
+                                           if isinstance(filters.get(key), str)}
+    return settings
+
+
+def replace_settings(group, settings):
+    for key in GROUP_FIELDS:
+        group.pop(key, None)
+    group.update(settings)
+
+
+def merge_settings(previous, local, remote):
+    if remote is None:
+        return local
+    if previous is None:
+        return remote
+    merged = remote.copy()
+    for key in GROUP_FIELDS:
+        if local.get(key) != previous.get(key):
+            if key in local:
+                merged[key] = local[key]
+            else:
+                merged.pop(key, None)
+    return merged
+
+
+def shared_payload(items, group_type, settings):
+    value = {"type": group_type, group_type: items, "settings": settings}
     return encrypt_bytes((json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
 
 
@@ -126,9 +162,9 @@ class SharedGroupsMixin:
         scope = scope or "guest"
         return self._fingerprint(f"{scope.casefold()}:{folder.casefold()}".encode("utf-8"))
 
-    def _shared_mark_synced(self, folder, tasks, account=None):
+    def _shared_mark_synced(self, folder, tasks, settings=None, account=None):
         cache = self._shared_cache()
-        cache[self._shared_cache_key(folder, account)] = tasks
+        cache[self._shared_cache_key(folder, account)] = {"items": tasks, "settings": settings}
         text = json.dumps(cache, ensure_ascii=False)
         if self.web:
             self.web_store.write_meta_text("shared_groups_sync", text)
@@ -141,9 +177,14 @@ class SharedGroupsMixin:
         metadata = self.disk.download(self.cloud_path(SHARED_ROOT, folder, "tasks.json"), target)
         value = json.loads(decrypt_bytes(target.getvalue()).decode("utf-8"))
         group_type = "tasks"
-        if isinstance(value, dict) and value.get("type") == "notes":
-            group_type = "notes"
-            value = value.get("notes")
+        settings = None
+        if isinstance(value, dict) and value.get("type") in ("tasks", "notes"):
+            group_type = value["type"]
+            if "settings" in value:
+                if not isinstance(value["settings"], dict):
+                    raise ValueError("Некорректные настройки общей группы.")
+                settings = shared_settings(value["settings"])
+            value = value.get(group_type)
         text_field = "text" if group_type == "notes" else "name"
         if (not isinstance(value, list)
                 or any(not isinstance(t, dict) or not isinstance(t.get("id"), str)
@@ -152,7 +193,7 @@ class SharedGroupsMixin:
                 or len({t["id"] for t in value}) != len(value)):
             raise ValueError("Некорректный файл записей общей группы.")
         tasks = [{k: v for k, v in task.items() if k != "group"} for task in value]
-        return tasks, metadata.rev, group_type
+        return tasks, metadata.rev, group_type, settings
 
     def make_group_shared(self, group_id, password):
         with self._sync_lock:
@@ -175,7 +216,8 @@ class SharedGroupsMixin:
                 # An interrupted creation may have left an empty directory.
                 if self.disk.exists(path):
                     raise ValueError("Такая общая группа уже существует. Подключите её в авторизации.") from None
-            payload = shared_payload(tasks, group.get("type", "tasks"))
+            settings = shared_settings(group)
+            payload = shared_payload(tasks, group.get("type", "tasks"), settings)
             try:
                 self.disk.upload(io.BytesIO(payload), path)
             except FileExistsError:
@@ -186,7 +228,7 @@ class SharedGroupsMixin:
                 if current is None:
                     raise ValueError("Группа была удалена во время создания подключения.")
                 current["shared_group"] = {"name": name, "password": password}
-                self._shared_mark_synced(folder, tasks)
+                self._shared_mark_synced(folder, tasks, settings)
                 self._shared_save(latest)
             self.alg_for_redact()
             return group_id
@@ -201,7 +243,7 @@ class SharedGroupsMixin:
                     if identity and identity.casefold() == folder.casefold():
                         raise ValueError("Вы уже подключены к этой общей группе.")
             try:
-                tasks, _, group_type = self._shared_download(folder)
+                tasks, _, group_type, settings = self._shared_download(folder)
             except FileNotFoundError:
                 raise ValueError("Группа не найдена. Проверьте название и пароль.") from None
             with self.file_lock():
@@ -211,9 +253,10 @@ class SharedGroupsMixin:
                     "id": group_id, "name": name, "type": group_type,
                     "shared_group": {"name": name, "password": password},
                 }
+                group.update(settings or {})
                 data["groups"].append(group)
                 replace_shared_items(data, group, tasks)
-                self._shared_mark_synced(folder, tasks)
+                self._shared_mark_synced(folder, tasks, settings)
                 self._shared_save(data)
             self.alg_for_redact()
             return group_id
@@ -245,17 +288,26 @@ class SharedGroupsMixin:
         if folder is None:
             return False
         with self.file_lock():
-            local = shared_items(self._shared_load(), group)
-            baseline = self._shared_cache().get(self._shared_cache_key(folder), [])
+            data = self._shared_load()
+            current = next((g for g in data["groups"] if g["id"] == group["id"]), None)
+            if current is None or shared_identity(current) != folder:
+                return False
+            local = shared_items(data, current)
+            local_settings = shared_settings(current)
+            cached = self._shared_cache().get(self._shared_cache_key(folder), [])
+            # Older clients cached only the list of entries.
+            baseline = cached if isinstance(cached, list) else cached["items"]
+            previous = None if isinstance(cached, list) else cached["settings"]
         for attempt in range(5):
-            remote, revision, group_type = self._shared_download(folder)
+            remote, revision, group_type, remote_settings = self._shared_download(folder)
             if group_type != group.get("type", "tasks"):
                 raise ValueError("Тип общей группы изменился. Подключите группу заново.")
             merged = merge_tasks(baseline, local, remote)
-            if merged != remote:
+            settings = merge_settings(previous, local_settings, remote_settings)
+            if merged != remote or settings != remote_settings:
                 if not revision:
                     raise ValueError("Dropbox не вернул версию файла общей группы.")
-                payload = shared_payload(merged, group_type)
+                payload = shared_payload(merged, group_type, settings)
                 try:
                     self.disk.upload(io.BytesIO(payload), self.cloud_path(SHARED_ROOT, folder, "tasks.json"),
                                      revision=revision)
@@ -271,10 +323,12 @@ class SharedGroupsMixin:
                 # Preserve edits made while the request was in flight.
                 latest = shared_items(data, current)
                 applied = merge_tasks(local, latest, merged)
+                applied_settings = merge_settings(local_settings, shared_settings(current), settings)
+                replace_settings(current, applied_settings)
                 replace_shared_items(data, current, applied)
                 self._shared_save(data)
-                self._shared_mark_synced(folder, merged)
-            return applied != local
+                self._shared_mark_synced(folder, merged, settings)
+            return applied != local or applied_settings != local_settings
 
     def _shared_account_snapshot(self, result, previous, preserve_local, account):
         """Account snapshots own memberships, but never shared tasks or notes."""
@@ -297,4 +351,5 @@ class SharedGroupsMixin:
                     continue
                 old = old_groups.get(group["id"])
                 if old and shared_identity(old) == shared_identity(group):
+                    replace_settings(group, shared_settings(old))
                     replace_shared_items(result, group, shared_items(previous, old))

@@ -32,6 +32,9 @@ import kotlinx.coroutines.launch
 
 private const val MAX_SUBTASK_TEXT_LENGTH = 300
 
+@OptIn(kotlin.uuid.ExperimentalUuidApi::class)
+internal fun Subtask.withRowId() = if (id.isEmpty()) copy(id = kotlin.uuid.Uuid.random().toHexString()) else this
+
 internal fun DiaryController.completeTask(entry: Entry, completed: Boolean) {
     fun save() = perform("toggle", "id" to entry.id, "completed" to completed)
     val left = entry.subtasks.count { !it.completed }
@@ -43,7 +46,8 @@ internal fun DiaryController.completeTask(entry: Entry, completed: Boolean) {
 @Composable
 internal fun SubtaskList(
     controller: DiaryController, items: List<Subtask>, repeating: Boolean,
-    editing: Boolean = false, change: (List<Subtask>) -> Unit,
+    editing: Boolean = false, reorder: (suspend (List<Subtask>) -> Unit)? = null,
+    change: (List<Subtask>) -> Unit,
 ) {
     val colors = LocalDiaryColors.current
     val scope = rememberCoroutineScope()
@@ -74,9 +78,18 @@ internal fun SubtaskList(
             exit = if (motion) shrinkVertically(tween(140), shrinkTowards = Alignment.Top) else ExitTransition.None,
         ) {
             Column(Modifier.fillMaxWidth()) {
-                items.forEachIndexed { index, item ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (!repeating) CompletionControl(item.completed, motion, size) { checked ->
+                ReorderableCardList(controller, items, Subtask::id, "subtasks",
+                    Modifier.fillMaxWidth().heightIn(max = 360.dp), spacing = 0.dp,
+                    onReorder = reorder ?: { change(it) }, empty = {},
+                ) { index, item ->
+                    val completion = if (motion && !repeating) key(item.id.ifEmpty { "$index:${item.name}" }) {
+                        var waiting by remember { mutableStateOf(!item.completed) }
+                        if (!item.completed) SideEffect { waiting = true }
+                        if (item.completed && waiting) completionAnimation { waiting = false } else null
+                    } else null
+                    Row(Modifier.fillMaxWidth().completionHighlight(completion, colors.success),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (!repeating) CompletionControl(item.completed, motion, size, completion) { checked ->
                             update { this[index] = item.copy(completed = checked) }
                         }
                         LinkedText(item.name, Modifier.weight(1f), strike = item.completed)
@@ -120,7 +133,7 @@ internal fun SubtaskList(
         fun save() {
             if (!valid) return
             update {
-                if (original == null) add(Subtask(name.trim()))
+                if (original == null) add(Subtask(name.trim()).withRowId())
                 else this[index] = original.copy(name = name.trim())
             }
             editIndex = null

@@ -73,6 +73,9 @@ def _records(records, group=None):
         for key in ("task_icon", "task_icon_color"):
             if not isinstance(item.get(key), str):
                 item.pop(key, None)
+        origin = record.get("schedule_origin")
+        if isinstance(origin, dict) and origin.get("kind") == "repeat" and isinstance(origin.get("template_id"), str):
+            item["repeat_template_id"] = origin["template_id"]
         item["deadline_days"] = str(stored_deadline_days(record))
         if isinstance(item.get("name"), str):
             item["name"] = item["name"].replace("{N}", "\n")
@@ -297,7 +300,10 @@ class Diary:
 
         if not text.strip() or text_length_error(text):
             raise ValueError(text_length_error(text) or "Введите текст записи.")
-        attachments = self._attachments(section, group, id, kept, added, edits or {})
+        source = fields.get("copy_attachments_from") if section == "repeat_tasks" and not id else None
+        attachments = self._attachments("tasks" if source else section, group, source or id, kept, added, edits or {})
+        if source and len(attachments) != len(kept) + len(added):
+            raise ValueError("Исходное вложение удалено. Откройте дело заново.")
         if section == "notes":
             _require(self.back.save_note(group, text, id, attachments=attachments,
                                          collapse=fields.get("collapse")))
@@ -378,6 +384,11 @@ class Diary:
             self.back.reorder_notes(group, ids)
         elif section == "tasks":
             self.back.reorder_tasks(ids, group)
+        elif section == "repeat_tasks":
+            from Backend.core import local_today
+            self.back.reorder_repeat_tasks(ids, local_today())
+        elif section == "postponed":
+            self.back.reorder_postponed_tasks(ids)
         elif section == "groups":
             self.back.reorder_groups(ids)
 
@@ -503,6 +514,8 @@ class Diary:
             "reorder": lambda: self.reorder(**fields),
             "subtasks": lambda: _require(back.update_subtasks(**fields), "Дело уже удалено."),
             "toggle": lambda: back.redact_statusB(fields["id"], fields["completed"]),
+            "repeat_today": lambda: _require(self.extended.repeat_today(fields["id"]),
+                                             "Повторяющееся дело уже удалено."),
             "repeat_disabled": lambda: _require(self.extended.set_repeat_task_disabled(
                 fields["id"], fields["disabled"], until=fields.get("until"),
             ), "Повторяющееся дело уже удалено."),

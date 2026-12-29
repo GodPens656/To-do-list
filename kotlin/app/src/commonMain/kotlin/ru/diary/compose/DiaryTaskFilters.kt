@@ -32,14 +32,15 @@ internal data class SpecialTaskFilter(
                 (day == null || legacyDate(entry.date) == day) &&
                 (query.isEmpty() || entry.title.contains(query, ignoreCase = true))
         }
-        return when (sort) {
-            "disabled" -> matched
-            "appearance_asc", "appearance_desc" -> {
-                val order = compareBy<Entry> { legacyDate(it.date) }.thenBy { it.appearanceTime }
-                matched.sortedWith(if (sort == "appearance_asc") order else order.reversed())
-            }
-            else -> matched.sortedWith(taskComparator(TaskFilter(sort, "disabled")))
+        return if (sort == "disabled") matched else matched.sortedWith(comparator())
+    }
+
+    fun comparator(): Comparator<Entry> = when (sort) {
+        "appearance_asc", "appearance_desc" -> {
+            val order = compareBy<Entry> { legacyDate(it.date) }.thenBy { it.appearanceTime }
+            if (sort == "appearance_asc") order else order.reversed()
         }
+        else -> taskComparator(TaskFilter(sort, "disabled"))
     }
 
     companion object {

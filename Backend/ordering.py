@@ -36,6 +36,40 @@ class OrderingMixin:
         self._save(data)
         return True
 
+    def reorder_postponed_tasks(self, ordered_ids):
+        data = self._load()
+        tasks = reorder_records(data["postponed"], ordered_ids)
+        if tasks is None or tasks == data["postponed"]:
+            return False
+        data["postponed"] = tasks
+        self._save(data)
+        return True
+
+    def reorder_repeat_tasks(self, ordered_ids, today):
+        data = self._load()
+        templates = reorder_records(data["repeat_tasks"], ordered_ids)
+        if templates is None or templates == data["repeat_tasks"]:
+            return False
+        data["repeat_tasks"] = templates
+
+        # Future batches follow template order. Update today's automatic copies
+        # in their existing slots, preserving manual copies and previous days.
+        rank = {ident: index for index, ident in enumerate(ordered_ids)}
+        stamp = today.strftime("%d-%m-%Y")
+        positions = []
+        for index, task in enumerate(data["tasks"]):
+            origin = task.get("schedule_origin")
+            if (isinstance(origin, dict) and origin.get("kind") == "repeat"
+                    and not origin.get("manual") and origin.get("date") == stamp
+                    and origin.get("template_id") in rank):
+                positions.append(index)
+        copies = sorted((data["tasks"][i] for i in positions),
+                        key=lambda task: rank[task["schedule_origin"]["template_id"]])
+        for index, task in zip(positions, copies):
+            data["tasks"][index] = task
+        self._save(data)
+        return True
+
     def reorder_notes(self, group_id, ordered_ids):
         data = self._load()
         for group in data["groups"]:

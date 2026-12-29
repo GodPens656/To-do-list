@@ -61,6 +61,8 @@ def main():
         )
 
     root = Path(__file__).resolve().parent
+    if not (root / "secret.py").is_file():
+        raise FileNotFoundError(root / "secret.py")
     icon = root / "assets" / "dnevnik.ico"
     if not icon.is_file() or icon.read_bytes()[:4] != b"\x00\x00\x01\x00":
         parser.error(f"Не найден корректный Windows ICO: {icon}")
@@ -94,6 +96,7 @@ def main():
                 "--clean",
                 *(f"--hidden-import={module}" for module in HIDDEN_IMPORTS),
                 f"--icon={icon}",
+                f"--add-data={root / 'secret.py'}{os.pathsep}.",
                 f"--add-data={root / 'assets'}{os.pathsep}assets",
                 # Не полагаемся только на автоматически найденный hook-flet.
                 f"--add-data={copied_client}{os.pathsep}flet_desktop/app",

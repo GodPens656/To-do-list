@@ -129,9 +129,7 @@ internal fun DiaryTheme(state: DiaryState, mobile: Boolean, content: @Composable
     val palette = state.appearance.obj(if (dark) "dark" else "light")
     val accent = state.appearance.value("accent")
     val minimal = settings.value("theme_style", "chatgpt") == "chatgpt"
-    val effect = settings.value("theme_effect", "liquid_glass_half").let {
-        if (mobile && it == "liquid_glass") "liquid_glass_half" else it
-    }
+    val effect = settings.value("theme_effect", "liquid_glass_half")
     val background = parseColor(palette.value("BgColor"), if (dark) fallback.background else Color.White)
     val text = parseColor(palette.value("TxtColor"), if (dark) fallback.text else Color(0xff0d0d0d))
     val inputSurface = parseColor(palette.value("BtnColor"), if (dark) fallback.button else Color(0xfff3f4f7))
@@ -204,14 +202,12 @@ internal fun Modifier.diaryPanel(radius: Int = 14, toolbar: Boolean = false, tas
     }
     val dark = palette.dark
     val half = palette.glass == "liquid_glass_half"
-    if (palette.mobile && toolbar && half) return mobileGlassToolbar(palette, radius)
+    if (palette.mobile) return mobileGlassSurface(palette, radius, toolbar)
     val brush = when {
         taskCard && !dark && half -> Brush.linearGradient(
             0f to Color.White.copy(alpha = .9f), .42f to palette.surface.copy(alpha = .78f),
             1f to lerp(palette.surface, palette.accent, .1f).copy(alpha = .86f),
         )
-        palette.mobile -> Brush.linearGradient(listOf(Color.White.copy(alpha = if (dark) .14f else .48f),
-            palette.surface.copy(alpha = .38f)))
         else -> Brush.linearGradient(
             0f to Color.White.copy(alpha = if (dark) .18f else .68f), .18f to palette.surface.copy(alpha = .25f),
             .72f to palette.accent.copy(alpha = .10f), 1f to palette.surface.copy(alpha = if (dark) .14f else .45f),
@@ -223,22 +219,23 @@ internal fun Modifier.diaryPanel(radius: Int = 14, toolbar: Boolean = false, tas
 
 internal const val mobileGlassToolbarRadius = 32
 
-private fun Modifier.mobileGlassToolbar(palette: DiaryColors, radius: Int): Modifier {
+private fun Modifier.mobileGlassSurface(palette: DiaryColors, radius: Int, toolbar: Boolean): Modifier {
     val shape = RoundedCornerShape(radius.dp)
     val dark = palette.dark
     val tint = lerp(palette.accent, if (dark) Color(0xff9fbbdf) else Color(0xff93adc9), .65f)
-    // Android's elevation shadow can show through the translucent toolbar as a rectangular band.
+    // Keep the translucent surface free of elevation shadows on Android.
     return clip(shape).drawWithCache {
-        val crossAxis = if (size.width >= size.height) Offset(0f, size.height) else Offset(size.width, 0f)
+        val crossAxis = if (size.width >= size.height) Offset(0f, size.height) else Offset(size.width, size.height * .65f)
+        val opacity = if (toolbar) 0f else .20f
         val glass = Brush.linearGradient(
-            0f to lerp(palette.surface, tint, .26f).copy(alpha = if (dark) .65f else .68f),
-            .46f to lerp(palette.surface, tint, .12f).copy(alpha = if (dark) .56f else .46f),
-            1f to lerp(palette.surface, tint, .32f).copy(alpha = if (dark) .72f else .68f),
+            0f to lerp(palette.surface, tint, .26f).copy(alpha = (if (dark) .65f else .68f) + opacity),
+            .46f to lerp(palette.surface, tint, .12f).copy(alpha = (if (dark) .56f else .46f) + opacity),
+            1f to lerp(palette.surface, tint, .32f).copy(alpha = (if (dark) .72f else .68f) + opacity),
             start = Offset.Zero, end = crossAxis,
         )
         val sheen = Brush.radialGradient(
             listOf(Color.White.copy(alpha = if (dark) .31f else .54f), Color.Transparent),
-            center = Offset(size.width * .25f, -size.height * .4f), radius = size.maxDimension * .65f,
+            center = Offset(size.width * .25f, -size.height * .4f), radius = size.maxDimension.coerceAtLeast(1f) * .65f,
         )
         val edge = Brush.linearGradient(
             0f to Color.White.copy(alpha = if (dark) .75f else .96f),

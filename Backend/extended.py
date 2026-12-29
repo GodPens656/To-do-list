@@ -1,3 +1,4 @@
+from collections import deque
 from pathlib import Path
 from copy import deepcopy
 from datetime import date, datetime, timedelta
@@ -886,6 +887,36 @@ class Backend2:
             "schedule_origin": {"kind": kind, "date": occurrence_date, "template_id": item["id"]},
         }
 
+    @staticmethod
+    def _merge_postponed(tasks, new_tasks, stamp):
+        # A later time can fall before an already transferred card. Reserve
+        # occupied positions and fill the gaps from the remaining daily list.
+        occupied = {}
+        for index, task in enumerate(tasks):
+            origin = task.get("schedule_origin")
+            if (task.get("created_date") == stamp and isinstance(origin, dict)
+                    and origin.get("kind") == "postponed" and isinstance(origin.get("order"), int)):
+                occupied[index] = origin["order"]
+        positions = sorted(occupied.values())
+        offset = 0
+        for task in new_tasks:
+            origin = task["schedule_origin"]
+            while offset < len(positions) and positions[offset] <= origin["order"] + offset:
+                offset += 1
+            origin["order"] += offset
+
+        # Insert only new cards so manual changes to existing tasks survive.
+        merged = []
+        cursor = 0
+        for index, order in occupied.items():
+            while new_tasks and new_tasks[0]["schedule_origin"]["order"] < order:
+                merged.extend(tasks[cursor:index])
+                cursor = index
+                merged.append(new_tasks.popleft())
+        merged.extend(tasks[cursor:])
+        merged.extend(new_tasks)
+        return merged
+
     def _save_scheduled_tasks(self, data, tasks, today):
         # Native storage writes tasks before templates. Use the origin to finish a retry
         # if the task was written and the template still appears due.
@@ -893,16 +924,42 @@ class Backend2:
             return tuple(str(origin.get(field, "")) for field in ("kind", "template_id", "date"))
 
         origins = {origin_key(origin) for task in data["tasks"]
-                   if isinstance(origin := task.get("schedule_origin"), dict)}
+                   if isinstance(origin := task.get("schedule_origin"), dict) and not origin.get("manual")}
+        postponed = deque()
         for name, group_id, metadata in tasks:
             origin = origin_key(metadata["schedule_origin"])
             if origin in origins:
                 continue
             fields = dict(metadata, created_date=today.strftime('%d-%m-%Y'))
             fields.pop("deadline_days")
-            data["tasks"].append(self.back._new_task_record(name, group_id, is_repeat=True, **fields))
+            target = postponed if origin[0] == "postponed" else data["tasks"]
+            target.append(self.back._new_task_record(name, group_id, is_repeat=True, **fields))
             origins.add(origin)
+        if postponed:
+            data["tasks"] = self._merge_postponed(data["tasks"], postponed, today.strftime("%d-%m-%Y"))
         self._save(data, undoable=False)
+
+    def repeat_today(self, task_id):
+        """Add an independent occurrence without advancing or resuming the rule."""
+        with (self.store.data_lock() if self.web else STORAGE_LOCK):
+            data = self._load()
+            item = next((t for t in data["repeat_tasks"] if t.get("id") == task_id), None)
+            if item is None:
+                return False
+            today = local_today(self.web, self.page)
+            stamp = today.strftime("%d-%m-%Y")
+            metadata = self._scheduled_task_metadata(item, today, "repeat", stamp)
+            metadata["schedule_origin"]["manual"] = True
+            metadata["created_date"] = stamp
+            metadata.pop("deadline_days")
+            task = self.back._new_task_record(
+                item["name"].replace("{N}", "\n"), item.get("group") or "default",
+                is_repeat=True, **metadata,
+            )
+            data["tasks"].append(task)
+            self._save(data)
+        self.cloud.alg_for_redact()
+        return task["id"]
 
     def check_repeat_tasks(self):
         """Сохраняет наступившие повторы и обновляет даты в шаблонах."""
@@ -1185,6 +1242,7 @@ class Backend2:
         current_time = local_now(self.web, self.page).strftime("%H:%M")
         ready_tasks = []
         remaining = []
+        order = 0
         for item in data["postponed"]:
             if not isinstance(item, dict):
                 continue
@@ -1194,11 +1252,15 @@ class Backend2:
             planned_date = item.get("date", "")
             parsed_date = self._normalize_postponed_date(planned_date)
             appearance = item.get("appearance_time") or ""
-            if (parsed_date is None or parsed_date > today or text_length_error(name)
-                    or (parsed_date == today and self.valid_appearance_time(appearance) and appearance > current_time)):
+            if parsed_date is None or parsed_date > today or text_length_error(name):
+                remaining.append(item)
+                continue
+            order += 1
+            if parsed_date == today and self.valid_appearance_time(appearance) and appearance > current_time:
                 remaining.append(item)
                 continue
             metadata = self._scheduled_task_metadata(item, today, "postponed", parsed_date.strftime("%d-%m-%Y"))
+            metadata["schedule_origin"]["order"] = order - 1
             ready_tasks.append((name, planned_date, item.get("group") or "default", metadata))
         data["postponed"] = remaining
         return ready_tasks

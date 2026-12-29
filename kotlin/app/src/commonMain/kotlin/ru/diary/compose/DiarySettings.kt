@@ -5,8 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
@@ -189,10 +187,9 @@ private fun SpecialTasksSettings(controller: DiaryController, state: DiaryState)
             val example = if (repeating) Tip.RepeatCard else Tip.PostponedCard
             if (expanded || controller.tutorial?.current == example) {
                 if (entries.isEmpty()) Text("Нет дел", Modifier.padding(8.dp))
-                else LazyColumn(Modifier.heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(entries, key = Entry::id) { entry ->
-                        EntryCard(controller, entry, section, state.settings.flag("dialog_animations", true))
-                    }
+                else ReorderableCardList(controller, entries, Entry::id, section,
+                    Modifier.heightIn(max = 400.dp), empty = {}) { _, entry ->
+                    EntryCard(controller, entry, section, state.settings.flag("dialog_animations", true))
                 }
             }
         }
@@ -667,8 +664,8 @@ private fun GroupSettings(controller: DiaryController, group: Group) {
 @Composable
 private fun ShareGroupSetting(controller: DiaryController, group: Group) {
     var password by remember { mutableStateOf("") }
-    val data = if (group.type == "notes") "заметки и их вложения" else "только обычные дела"
-    Text("Общими станут $data. Для подключения нужны название группы и пароль.")
+    val data = if (group.type == "notes") "заметки и их вложения" else "обычные дела"
+    Text("Общими станут $data, иконка и настройки группы. Для подключения нужны название группы и пароль.")
     Text("После создания общей группы её название изменить не получится.")
     DiaryAction(group.name, icon = DiarySymbol.CONTENT_COPY) { controller.work { controller.platform.copyText(group.name) } }
     DiaryField(password, { password = it }, "Пароль общей группы", password = true)

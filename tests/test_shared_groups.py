@@ -70,6 +70,36 @@ class SharedGroupTests(unittest.TestCase):
         member_group = member.connect_shared_group("Команда", "пароль")
         return member, cloud, member_group
 
+    def test_shared_settings_join_merge_and_reset(self):
+        self.owner.edit_group(self.group_id, group_icon="star", group_icon_color="red")
+        self.owner.set_group_default_filter(self.group_id, "date", "disabled")
+        member, cloud, ident = self.share_and_join()
+        group = next(g for g in member.get_groups() if g["id"] == ident)
+        self.assertEqual((group["group_icon"], group["group_icon_color"]), ("star", "red"))
+        self.assertEqual(member.get_group_default_filter(ident), self.owner.get_group_default_filter(self.group_id))
+        self.owner.update_group_settings(self.group_id, show_group_title=False)
+        member.reset_group_default_filter(ident)
+        member.edit_group(ident, group_icon="")
+        cloud.sync_shared_groups()
+        self.assertTrue(self.cloud.sync_shared_groups())
+        self.assertTrue(cloud.sync_shared_groups())
+        self.assertFalse(member.get_group_settings(ident)["show_group_title"])
+        self.assertIsNone(self.owner.get_group_default_filter(self.group_id))
+        group = next(g for g in self.owner.get_groups() if g["id"] == self.group_id)
+        self.assertEqual((group["group_icon"], group["group_icon_color"]), ("", ""))
+
+    def test_legacy_task_list_and_cache_upgrade_without_losing_settings(self):
+        self.owner.update_group_settings(self.group_id, split_by_dates=False)
+        self.owner.make_group_shared(self.group_id, "пароль")
+        path = f"{SHARED_ROOT}/Команда_пароль/tasks.json"
+        tasks = self.disk.tasks()
+        self.disk.put_json(path, tasks)
+        key = self.cloud._shared_cache_key("Команда_пароль")
+        with patch.object(self.cloud, "_shared_cache", return_value={key: tasks}):
+            self.cloud.sync_shared_groups()
+        self.assertFalse(self.disk.json(path)["settings"]["split_by_dates"])
+        self.assertEqual(self.disk.tasks(), tasks)
+
     def test_creation_stores_membership_and_only_ordinary_tasks(self):
         repeat_id = self.owner.saveB("Из расписания", self.group_id, is_repeat=True)
         data = self.owner._load()

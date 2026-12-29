@@ -27,13 +27,13 @@ class SharedNotesTests(unittest.TestCase):
         member_group = member.connect_shared_group('Идеи', 'пароль')
         return member, cloud, member_group
 
-    def test_join_detects_type_and_preserves_files_and_local_settings(self):
+    def test_join_detects_type_and_preserves_files_and_shared_settings(self):
         self.owner.update_group_settings(self.group_id, show_created_date=False)
         member, _, member_group = self.join()
         self.assertEqual(member.get_group_type(member_group), 'notes')
         self.assertEqual(member.read_notes(member_group), self.owner.read_notes(self.group_id))
         self.assertEqual(member.read_tasks(), [])
-        self.assertTrue(member.get_group_settings(member_group)['show_created_date'])
+        self.assertFalse(member.get_group_settings(member_group)['show_created_date'])
         value = self.disk.json(self.path)
         self.assertEqual(value['type'], 'notes')
         self.assertEqual(attachment_bytes(value['notes'][0]['attachments'][0]), b'original')
@@ -49,7 +49,7 @@ class SharedNotesTests(unittest.TestCase):
         task_group = member.create_group('Идеи')
         with self.assertRaises(ValueError):
             member.make_group_shared(task_group, 'пароль')
-        self.assertEqual(self.disk.json(self.path), {'type': 'notes', 'notes': []})
+        self.assertEqual(self.disk.json(self.path)['notes'], [])
 
     def test_collapse_choice_syncs_between_members(self):
         self.owner.save_note(self.group_id, 'Первая\nзаметка', self.note_id, collapse=True)

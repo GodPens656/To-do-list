@@ -62,7 +62,8 @@ class MemoryDisk:
         return SimpleNamespace(rev=revision)
 
     def tasks(self, folder="Команда_пароль"):
-        return self.json(f"{SHARED_ROOT}/{folder}/tasks.json")
+        value = self.json(f"{SHARED_ROOT}/{folder}/tasks.json")
+        return value["tasks"] if isinstance(value, dict) else value
 
     def json(self, path):
         return json.loads(decrypt_bytes(self.files[path.casefold()][0]))

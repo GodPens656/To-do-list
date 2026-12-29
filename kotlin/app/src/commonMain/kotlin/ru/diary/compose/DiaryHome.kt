@@ -111,7 +111,7 @@ internal fun HomePage(controller: DiaryController, state: DiaryState) {
     val toolbarPosition = state.settings.value("action_panel_position", if (mobile) "bottom" else "left")
     val bottomOverlay = mobile && toolbarPosition == "bottom"
     val floatingAdd = bottomOverlay && colors.glass != "none"
-    val glassBackdrop = if (bottomOverlay && colors.glass == "liquid_glass_half") {
+    val glassBackdrop = if (bottomOverlay && colors.glass != "none") {
         val radius = with(LocalDensity.current) { 9.dp.toPx() }
         val blur = remember(radius) { BlurEffect(radius, radius, TileMode.Clamp) }
         if (blur.isSupported()) rememberGraphicsLayer() to blur else null
@@ -267,7 +267,7 @@ private fun GroupTabBar(groups: List<Group>, selected: Group, mobile: Boolean, s
             SymbolButton(DiarySymbol.TUNE, "Управление вкладками", size = buttonSize, iconSize = 20.dp, fill = Color.Transparent) {
                 controller.open("groups")
             }
-            Row(Modifier.weight(1f, fill = mobile).horizontalScroll(rememberScrollState()).selectableGroup().drawBehind {
+            Row(Modifier.weight(1f, fill = mobile).horizontalScroll(rememberScrollState()).selectableGroup().glassLens(lens).drawBehind {
                 lens?.value?.let { bounds ->
                     drawRoundRect(colors.accent, bounds.topLeft, bounds.size, CornerRadius(bounds.height / 2f))
                 }
@@ -351,11 +351,14 @@ private fun ActionBar(actions: List<HomeAction>, controller: DiaryController, ve
     val colors = LocalDiaryColors.current
     val mobile = controller.platform.mobile
     val busyLocally = controller.busy && !controller.uploadPending
+    val lens = if (colors.glass != "none") remember(actions.size, vertical) { ActionLens(actions.size) } else null
     if (vertical) {
         Column(Modifier.width(88.dp).fillMaxHeight().diaryPanel(18, toolbar = true)
-            .verticalScroll(rememberScrollState()).padding(6.dp),
+            .verticalScroll(rememberScrollState()).padding(6.dp).actionLens(lens, vertical),
             verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            actions.forEach { ActionBarButton(it, labelled = true, Modifier.fillMaxWidth()) }
+            actions.forEachIndexed { index, action ->
+                ActionBarButton(action, labelled = true, (lens?.slot(index) ?: Modifier).fillMaxWidth())
+            }
             if (busyLocally) LoadingRing()
         }
     } else {
@@ -365,9 +368,10 @@ private fun ActionBar(actions: List<HomeAction>, controller: DiaryController, ve
             else -> mobileGlassToolbarRadius
         }
         Column(Modifier.fillMaxWidth().diaryPanel(radius, toolbar = true).padding(6.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                actions.forEach { action ->
-                    ActionBarButton(action, mobile, if (mobile) Modifier.weight(1f) else Modifier)
+            Row(Modifier.fillMaxWidth().actionLens(lens, vertical), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                actions.forEachIndexed { index, action ->
+                    val slot = lens?.slot(index) ?: Modifier
+                    ActionBarButton(action, mobile, if (mobile) slot.weight(1f) else slot)
                 }
                 if (!mobile && busyLocally) LoadingRing()
             }

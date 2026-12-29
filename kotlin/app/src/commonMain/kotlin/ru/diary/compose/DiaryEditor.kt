@@ -2,9 +2,7 @@ package ru.diary.compose
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -41,10 +39,22 @@ import kotlin.time.Instant
 internal data class EditorData(
     val section: String, val group: String, val entry: Entry? = null, val seedText: String = "",
     val initialDate: String = "", val initialHour: Int? = null,
-    val seedSubtasks: List<Subtask> = emptyList(),
-    val seedIcon: String = "",
-    val seedIconColor: String = "",
+    val repeatSeed: Entry? = null,
 )
+
+internal fun Entry.repeatEditor(onDate: LocalDate): EditorData {
+    fun offset(date: LocalDate) = onDate.daysUntil(date).coerceAtLeast(0)
+    val days = legacyDate(deadline)?.let { offset(it).toString() }.orEmpty()
+    val period = if (infoType == "execution_period") {
+        val date = runCatching { LocalDate.parse(starts.take(10)) }.getOrNull()
+        date?.let { RepeatExecution(offset(it), starts.drop(11).take(5), ends.drop(11).take(5)) }
+    } else null
+    return EditorData("repeat_tasks", group, repeatSeed = copy(
+        status = false, subtasks = subtasks.map { Subtask(it.name) },
+        deadline = "", deadlineDays = days, repeatExecution = period,
+        starts = "", ends = "", repeatTemplateId = "",
+    ))
+}
 
 private data class DraftAttachment(val file: LocalFile, val link: AttachmentLink)
 private data class DraftCrop(val id: String, val attachment: AttachmentLink, val preview: LocalFile)
@@ -57,57 +67,58 @@ internal fun today(): LocalDate = Clock.System.now().toLocalDateTime(TimeZone.cu
 internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, editor: EditorData,
                             currentTime: () -> LocalDateTime = ::localCalendarTime) {
     val entry = editor.entry
+    val initial = entry ?: editor.repeatSeed
     val note = editor.section == "notes"
     val repeating = editor.section == "repeat_tasks"
     val postponed = editor.section == "postponed"
     val colors = LocalDiaryColors.current
     val groups = state.groups.filter { it.type == if (note) "notes" else "tasks" }
     var group by remember(editor) { mutableStateOf(editor.group) }
-    var text by remember(editor) { mutableStateOf(entry?.title ?: editor.seedText) }
-    var subtasks by remember(editor) { mutableStateOf(entry?.subtasks ?: editor.seedSubtasks) }
-    var taskIcon by remember(editor) { mutableStateOf(entry?.taskIcon ?: editor.seedIcon) }
-    var taskIconColor by remember(editor) { mutableStateOf(entry?.taskIconColor ?: editor.seedIconColor) }
-    var priority by remember(editor) { mutableStateOf(entry?.priority ?: "Неважно") }
-    var reminder by remember(editor) { mutableStateOf(entry?.reminder ?: false) }
-    var collapsed by remember(editor) { mutableStateOf(entry?.collapse ?: false) }
+    var text by remember(editor) { mutableStateOf(initial?.title ?: editor.seedText) }
+    var subtasks by remember(editor) { mutableStateOf(initial?.subtasks.orEmpty().map { it.withRowId() }) }
+    var taskIcon by remember(editor) { mutableStateOf(initial?.taskIcon ?: "") }
+    var taskIconColor by remember(editor) { mutableStateOf(initial?.taskIconColor ?: "") }
+    var priority by remember(editor) { mutableStateOf(initial?.priority ?: "Неважно") }
+    var reminder by remember(editor) { mutableStateOf(initial?.reminder ?: false) }
+    var collapsed by remember(editor) { mutableStateOf(initial?.collapse ?: false) }
     var mode by remember(editor) {
-        mutableStateOf(entry?.infoType ?: if (editor.initialDate.isNotEmpty()) "execution_period" else "created_date")
+        mutableStateOf(initial?.infoType ?: if (editor.initialDate.isNotEmpty()) "execution_period" else "created_date")
     }
-    var deadline by remember(editor) { mutableStateOf(entry?.deadline.orEmpty()) }
-    var planned by remember(editor) { mutableStateOf(entry?.date ?: currentTime().date.legacyText()) }
-    var appearanceTime by remember(editor) { mutableStateOf(entry?.appearanceTime.orEmpty()) }
-    var repeatMode by remember(editor) { mutableStateOf(entry?.repeatType ?: "day") }
-    var days by remember(editor) { mutableStateOf(entry?.deadlineDays.orEmpty()) }
+    var deadline by remember(editor) { mutableStateOf(initial?.deadline.orEmpty()) }
+    var planned by remember(editor) { mutableStateOf(initial?.date ?: currentTime().date.legacyText()) }
+    var appearanceTime by remember(editor) { mutableStateOf(initial?.appearanceTime.orEmpty()) }
+    var repeatMode by remember(editor) { mutableStateOf(initial?.repeatType ?: "day") }
+    var days by remember(editor) { mutableStateOf(initial?.deadlineDays.orEmpty()) }
     var relativeDeadline by remember(editor) {
-        val savedRelative = entry?.deadlineDays?.trim()?.toIntOrNull()?.let { it in 0..3650 } == true
-        mutableStateOf((repeating || postponed) && (savedRelative || repeating && entry?.deadline.isNullOrBlank()))
+        val savedRelative = initial?.deadlineDays?.trim()?.toIntOrNull()?.let { it in 0..3650 } == true
+        mutableStateOf((repeating || postponed) && (savedRelative || repeating && initial?.deadline.isNullOrBlank()))
     }
-    var repeatValue by remember(editor) { mutableStateOf(when (val value = entry?.repeatValue) {
+    var repeatValue by remember(editor) { mutableStateOf(when (val value = initial?.repeatValue) {
         is JsonArray -> value.joinToString(", ") { it.jsonPrimitive.content }
         is JsonPrimitive -> value.content
         else -> "1"
     }) }
     var relativePeriod by remember(editor) {
-        mutableStateOf(repeating && (entry?.repeatExecution != null || entry?.starts.isNullOrBlank()))
+        mutableStateOf(repeating && (initial?.repeatExecution != null || initial?.starts.isNullOrBlank()))
     }
-    var executionDays by remember(editor) { mutableStateOf((entry?.repeatExecution?.days ?: 0).toString()) }
+    var executionDays by remember(editor) { mutableStateOf((initial?.repeatExecution?.days ?: 0).toString()) }
     var startDate by remember(editor) {
-        mutableStateOf(entry?.starts?.replace(' ', 'T')?.substringBefore('T')?.takeIf(String::isNotBlank)?.let {
+        mutableStateOf(initial?.starts?.replace(' ', 'T')?.substringBefore('T')?.takeIf(String::isNotBlank)?.let {
             runCatching { LocalDate.parse(it).legacyText() }.getOrNull()
         } ?: editor.initialDate)
     }
     var startTime by remember(editor) {
-        mutableStateOf(entry?.repeatExecution?.start ?: entry?.starts?.drop(11)?.take(5)?.takeIf(String::isNotBlank)
+        mutableStateOf(initial?.repeatExecution?.start ?: initial?.starts?.drop(11)?.take(5)?.takeIf(String::isNotBlank)
             ?: editor.initialHour?.let { "${it.toString().padStart(2, '0')}:00" }.orEmpty())
     }
     var endTime by remember(editor) {
-        mutableStateOf(entry?.repeatExecution?.end ?: entry?.ends?.drop(11)?.take(5)?.takeIf(String::isNotBlank)
+        mutableStateOf(initial?.repeatExecution?.end ?: initial?.ends?.drop(11)?.take(5)?.takeIf(String::isNotBlank)
             ?: editor.initialHour?.let { "${((it + 1) % 24).toString().padStart(2, '0')}:00" }.orEmpty())
     }
     var infoOpen by remember(editor) { mutableStateOf(editor.initialDate.isNotBlank() || repeating && controller.tutorial != null) }
     var attachmentsOpen by remember(editor) { mutableStateOf(false) }
     var validation by remember(editor) { mutableStateOf("") }
-    val kept = remember(editor) { mutableStateListOf<Attachment>().apply { addAll(entry?.attachments.orEmpty()) } }
+    val kept = remember(editor) { mutableStateListOf<Attachment>().apply { addAll(initial?.attachments.orEmpty()) } }
     val added = remember(editor) { mutableStateListOf<DraftAttachment>() }
     val edits = remember(editor) { mutableStateMapOf<String, DraftPhotoEdit>() }
     var crop by remember(editor) { mutableStateOf<DraftCrop?>(null) }
@@ -187,6 +198,7 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
         }
         controller.work {
             val fields = arrayOf("section" to editor.section, "group" to group,
+                "copy_attachments_from" to editor.repeatSeed?.id,
                 "id" to entry?.id, "text" to text, "kept" to kept.map(Attachment::id),
                 "priority" to if (mode == "priority") priority else "Неважно",
                 "task_icon" to taskIcon,
@@ -231,7 +243,7 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
         }
     } else Modifier
     DiaryScreen(title, close, controller.platform.mobile, modifier = shortcuts) {
-        Column(Modifier.fillMaxWidth().weight(1f).diaryPanel(22).verticalScroll(rememberScrollState()).padding(11.dp),
+        Column(Modifier.fillMaxWidth().weight(1f).diaryPanel(22).editorVerticalScroll().padding(11.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (note) Text("Введите текст заметки", style = MaterialTheme.typography.bodyLarge)
             else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -406,7 +418,7 @@ internal fun EditEntryScreen(controller: DiaryController, state: DiaryState, edi
                     DiaryAction("Вставить из буфера", icon = DiarySymbol.CONTENT_COPY, onClick = ::pasteAttachments)
                 }
                 kept.forEach { file ->
-                    val attachment = file.link(editor.section, checkNotNull(entry))
+                    val attachment = file.link(if (editor.repeatSeed != null) "tasks" else editor.section, checkNotNull(initial))
                     val changed = edits[file.id]
                     AttachmentRow(controller, attachment, changed?.edit?.json(), changed?.name ?: file.name,
                         openEditor = { openCrop(file.id, attachment) },

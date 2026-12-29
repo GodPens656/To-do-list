@@ -566,14 +566,16 @@ internal fun SpecialTasksPage(controller: DiaryController, state: DiaryState, se
                 showFilter = true
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            items(visible, key = Entry::id) { entry ->
-                EntryCard(controller, entry, section, state.settings.flag("dialog_animations", true),
-                    sourceGroup = groups.find { it.id == entry.group }?.name)
-            }
-            if (visible.isEmpty()) item {
+        val order = remember(filter.sort) { filter.comparator() }
+        ReorderableCardList(controller, visible, Entry::id, section, Modifier.weight(1f).fillMaxWidth(),
+            list = list, searched = search.isNotBlank(), orderKey = filter to visible,
+            canMove = { entry, other -> order.compare(entry, other) == 0 },
+            empty = {
                 Text(if (entries.isEmpty()) "Нет дел" else "Ничего не найдено", Modifier.padding(12.dp))
-            }
+            },
+        ) { _, entry ->
+            EntryCard(controller, entry, section, state.settings.flag("dialog_animations", true),
+                sourceGroup = groups.find { it.id == entry.group }?.name)
         }
     }
     if (showFilter) SpecialTaskFilterDialog(filter, groups, repeating, dismiss = { showFilter = false }) {
